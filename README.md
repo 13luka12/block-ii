@@ -1,3 +1,16 @@
 # Block II Trainer
 
-Personal 3-day strength and hypertrophy logger. Installable PWA; all training data is stored on-device (IndexedDB + localStorage). Export backups from the Log tab.
+Personal strength and hypertrophy training app (installable PWA, works offline).
+
+- **Programs**: built-in blocks (`js/programs.js`) plus custom programs made in the app.
+- **Exercise library**: `js/exercises.js` (form steps, cues, mistakes, muscles).
+- **Engine**: `js/engine.js`: progression, analytics, coaching insights, gamification (pure, unit-tested).
+- **Storage**: `js/store.js`: IndexedDB plus a localStorage mirror, rolling snapshots. Training data never leaves the phone unless you export it.
+
+## Tests
+```
+cd tests && npm install && npm test
+```
+
+## Releasing
+Bump `APP_VERSION` in `index.html` and `VERSION` in `sw.js`.
