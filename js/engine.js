@@ -337,6 +337,25 @@
   const MAIN = ['chest', 'back', 'shoulders', 'quads', 'hamstrings', 'glutes', 'biceps', 'triceps'];
   const PUSH = ['h_push', 'v_push'], PULL = ['h_pull', 'v_pull'];
 
+  // Lifts trained in the last 2 weeks that are stalling (2+ sessions without beating the
+  // previous best) or climbing (best set up 5%+ over the last three exposures).
+  function liftMomentum(sessions, now) {
+    const f = finished(sessions);
+    const recentEx = {};
+    f.filter(s => s.finishedAt > now - 14 * DAY).forEach(s => (s.exercises || []).forEach(e => { recentEx[e.exId] = 1; }));
+    const stalled = [], climbing = [];
+    Object.keys(recentEx).forEach(id => {
+      const exps = exposures(f, id).filter(x => !x.deload);
+      if (exps.length < 2) return;
+      if (stallsFrom(exps) >= 2) stalled.push(id);
+      if (exps.length >= 3) {
+        const a = summarise(exps[exps.length - 3].sets).bestScore, b = summarise(exps[exps.length - 1].sets).bestScore;
+        if (a > 0 && b / a >= 1.05) climbing.push([id, Math.round((b / a - 1) * 100)]);
+      }
+    });
+    return { stalled, climbing };
+  }
+
   function insights(ctx) {
     const { sessions, EX, now, progress, run } = ctx;
     const f = finished(sessions);
@@ -378,21 +397,8 @@
     }
 
     // Stalls and fast progress
-    const recentEx = {};
-    recent.forEach(s => (s.exercises || []).forEach(e => { recentEx[e.exId] = e; }));
-    const stalled = [], climbing = [];
-    Object.keys(recentEx).forEach(id => {
-      const e = recentEx[id];
-      const exps = exposures(f, id).filter(x => !x.deload);
-      if (exps.length < 2) return;
-      const st = stallsFrom(exps);
-      if (st >= 2) stalled.push(id);
-      if (exps.length >= 3) {
-        const a = summarise(exps[exps.length - 3].sets).bestScore, b = summarise(exps[exps.length - 1].sets).bestScore;
-        if (a > 0 && b / a >= 1.05) climbing.push([id, Math.round((b / a - 1) * 100)]);
-      }
-      void e;
-    });
+    const mom = liftMomentum(f, now);
+    const stalled = mom.stalled, climbing = mom.climbing;
     if (stalled.length) out.push({ tone: 'warn', p: 7, title: 'Stalling: ' + stalled.map(name).join(', '),
       body: 'No improvement for 2 sessions. One more and the app will deload it by about 10%. Before then, check your sleep (7–9 h), your protein (about 1.6–2.2 g per kg of bodyweight a day) and whether you are resting the full time between sets.' });
     if (climbing.length) {
@@ -400,6 +406,8 @@
       out.push({ tone: 'good', p: 5, title: 'Climbing: ' + climbing.slice(0, 3).map(c => name(c[0]) + ' +' + c[1] + '%').join(', '),
         body: 'Estimated strength up over your last three sessions on these lifts. Keep the same approach: don\'t add extra work just because it\'s going well.' });
     }
+
+    if (ctx.weight) weightInsights(ctx.weight, { stalled: stalled.length, climbing: climbing.length }).forEach(x => out.push(x));
 
     // Effort (RIR)
     const sets28 = [];
@@ -435,6 +443,138 @@
   }
   function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
 
+  // ------------------------------------------------------------ bodyweight
+  // Gain paces as % of bodyweight per week. Iraki et al. (2019) suggest ~0.25–0.5%/week for
+  // novice/intermediate lifters; practitioner guides for lifters past their first year sit lower
+  // (~0.5–1% a month). Faster gain mainly adds fat once you are trained (Helms et al., 2023 RCT).
+  const PACES = {
+    lean: { lo: 0.10, hi: 0.20, label: 'Lean', desc: 'About 0.5–1% of bodyweight a month. Least fat, slowest scale change.' },
+    moderate: { lo: 0.20, hi: 0.35, label: 'Moderate', desc: 'Low-to-mid of the 0.25–0.5%/week range used for lifters in their first few years.' },
+    fast: { lo: 0.35, hi: 0.50, label: 'Faster', desc: 'Top of the evidence range. More muscle is not guaranteed; more fat is likely.' }
+  };
+  const round1 = v => Math.round(v * 10) / 10;
+
+  // One value per calendar day (mean of that day's weigh-ins), oldest first.
+  function dailyWeights(weighIns) {
+    const by = {};
+    (weighIns || []).forEach(x => {
+      if (!x || !(x.kg > 20 && x.kg < 400) || !(x.at > 0)) return;
+      const d = dayStart(x.at);
+      const o = by[d] || (by[d] = { day: d, at: x.at, sum: 0, n: 0, waist: null });
+      o.sum += x.kg; o.n++; o.at = Math.max(o.at, x.at);
+      if (x.waist > 30 && x.waist < 250) o.waist = x.waist;
+    });
+    return Object.keys(by).map(k => by[k]).sort((a, b) => a.day - b.day)
+      .map(o => ({ day: o.day, at: o.at, kg: round2(o.sum / o.n), waist: o.waist }));
+  }
+
+  // Exponentially smoothed trend (10% per day, adjusted for gaps), which filters the
+  // 1–2 kg day-to-day swings from water, salt, carbs and gut content.
+  function weightTrend(daily) {
+    let t = null, prev = null;
+    return daily.map(p => {
+      if (t === null) t = p.kg;
+      else { const dt = Math.max(1, Math.round((p.day - prev) / DAY)); const a = 1 - Math.pow(0.9, dt); t = t + a * (p.kg - t); }
+      prev = p.day;
+      return { day: p.day, at: p.at, kg: p.kg, trend: round2(t), waist: p.waist };
+    });
+  }
+
+  // Least-squares slope over the last `win` days. Needs 4+ days spanning 10+ days, so a
+  // single salty dinner can't swing the verdict.
+  function weightRate(daily, now, win) {
+    win = win || 21;
+    const pts = daily.filter(p => p.day > dayStart(now) - win * DAY);
+    if (pts.length < 4) return null;
+    const span = (pts[pts.length - 1].day - pts[0].day) / DAY;
+    if (span < 10) return null;
+    const xs = pts.map(p => (p.day - pts[0].day) / DAY), ys = pts.map(p => p.kg);
+    const mx = mean(xs), my = mean(ys);
+    let num = 0, den = 0;
+    xs.forEach((x, i) => { num += (x - mx) * (ys[i] - my); den += (x - mx) * (x - mx); });
+    const perDay = den ? num / den : 0;
+    return { kgPerWeek: round2(perDay * 7), pctPerWeek: round2(perDay * 7 / my * 100), n: pts.length, span: Math.round(span) };
+  }
+
+  function goalPlan(goal) {
+    if (!goal || !(goal.startKg > 0) || !(goal.weeks > 0)) return null;
+    const p = PACES[goal.pace] || PACES.moderate;
+    const lo = goal.startKg * p.lo / 100, hi = goal.startKg * p.hi / 100;
+    return { pace: goal.pace in PACES ? goal.pace : 'moderate', label: p.label, loPct: p.lo, hiPct: p.hi,
+      lo: round2(lo), hi: round2(hi), startKg: goal.startKg, startAt: goal.startAt, weeks: goal.weeks,
+      endAt: goal.startAt + goal.weeks * 7 * DAY,
+      endLo: round1(goal.startKg + lo * goal.weeks), endHi: round1(goal.startKg + hi * goal.weeks) };
+  }
+  // Planned band [lo, hi] at a given time.
+  function planAt(plan, ts) {
+    const w = Math.max(0, Math.min(plan.weeks, (ts - plan.startAt) / (7 * DAY)));
+    return [plan.startKg + plan.lo * w, plan.startKg + plan.hi * w];
+  }
+
+  // Everything the UI and coach need about bodyweight, in one place.
+  function weightStatus(weighIns, goal, now) {
+    const daily = dailyWeights(weighIns);
+    const series = weightTrend(daily);
+    const last = series[series.length - 1] || null;
+    const plan = goalPlan(goal);
+    const out = { daily: series, last, trend: last ? last.trend : null, plan, rate: null, status: 'none', kcal: 0,
+      daysSince: last ? Math.round((dayStart(now) - last.day) / DAY) : null, protein: null, waist: null, projected: null, offPlan: null };
+    if (!last) return out;
+    out.protein = [Math.round(last.trend * 1.6), Math.round(last.trend * 2.2)];
+    out.rate = weightRate(daily, now);
+    const sinceGoal = plan ? series.filter(p => p.day >= dayStart(plan.startAt)) : series;
+    const waists = sinceGoal.filter(p => p.waist != null);
+    if (waists.length >= 2) out.waist = { from: waists[0].waist, to: waists[waists.length - 1].waist, change: round1(waists[waists.length - 1].waist - waists[0].waist) };
+    if (!plan) { out.status = 'nogoal'; return out; }
+    if (now > plan.endAt) out.status = 'ended';
+    else if (!out.rate) out.status = 'learning';
+    else {
+      const r = out.rate.kgPerWeek;
+      if (r < 0) { out.status = 'losing'; out.kcal = 250; }
+      else if (r < plan.lo) { out.status = 'slow'; out.kcal = 150; }
+      else if (r > plan.hi * 1.5) { out.status = 'fast'; out.kcal = -250; }
+      else if (r > plan.hi) { out.status = 'fast'; out.kcal = -150; }
+      else out.status = 'on';
+    }
+    if (out.rate && now <= plan.endAt) out.projected = round1(last.trend + out.rate.kgPerWeek * (plan.endAt - now) / (7 * DAY));
+    const band = planAt(plan, Math.min(now, plan.endAt));
+    out.band = [round1(band[0]), round1(band[1])];
+    out.offPlan = last.trend < band[0] ? round1(last.trend - band[0]) : last.trend > band[1] ? round1(last.trend - band[1]) : 0;
+    return out;
+  }
+
+  // Coaching for bodyweight, including how it lines up with what the bar is doing.
+  function weightInsights(ws, lifts) {
+    const out = [];
+    if (!ws || ws.status === 'none') return out;
+    const stalled = (lifts && lifts.stalled) || 0, climbing = (lifts && lifts.climbing) || 0;
+    if (ws.plan && ws.status !== 'ended' && ws.daysSince >= 4) out.push({ tone: 'info', p: 5, title: 'No weigh-in for ' + ws.daysSince + ' days',
+      body: 'The trend needs regular data. Weigh in most mornings: after the toilet, before food or drink, same scale.' });
+    const r = ws.rate, plan = ws.plan;
+    const rateTxt = r ? (r.kgPerWeek >= 0 ? '+' : '') + r.kgPerWeek + ' kg/week (' + (r.pctPerWeek >= 0 ? '+' : '') + r.pctPerWeek + '%)' : '';
+    const bandTxt = plan ? plan.lo + '–' + plan.hi + ' kg/week' : '';
+    switch (ws.status) {
+      case 'learning': out.push({ tone: 'info', p: 2, title: 'Learning your trend',
+        body: 'At least 4 weigh-ins across 10+ days are needed before the app will judge your rate. Daily swings of 1 kg or more are normal and mean nothing on their own.' }); break;
+      case 'losing': out.push({ tone: 'bad', p: 9, title: 'Bodyweight falling: ' + rateTxt,
+        body: 'You cannot reliably build muscle while losing weight, and a large deficit blunts lean-mass gain (Murphy & Koehler, 2022). Add about 250 kcal a day, mostly carbohydrate, and re-check in 2 weeks.' }); break;
+      case 'slow': out.push({ tone: 'warn', p: 7, title: 'Gaining slower than planned: ' + rateTxt,
+        body: 'Target is ' + bandTxt + '. Add about 150 kcal a day (e.g. a banana and a glass of milk) and give it 2 weeks before changing again.' +
+          (stalled >= 2 ? ' Several lifts are also stalling, which fits not eating enough.' : '') }); break;
+      case 'on': out.push({ tone: 'good', p: 4, title: 'On pace: ' + rateTxt,
+        body: 'Inside your ' + bandTxt + ' band. Keep intake as it is.' + (climbing ? ' Strength is climbing too, which is the best sign the weight is mostly useful tissue.' : '') }); break;
+      case 'fast': out.push({ tone: 'warn', p: 7, title: 'Gaining faster than planned: ' + rateTxt,
+        body: 'Target is ' + bandTxt + '. In trained lifters, faster gain mostly adds fat rather than muscle (Helms et al., 2023). Trim about ' + Math.abs(ws.kcal) + ' kcal a day, mainly from fats or snacks, and keep protein the same.' +
+          (!climbing ? ' Your lifts are not climbing quickly either, so the extra food is not buying extra strength.' : '') }); break;
+      case 'ended': out.push({ tone: 'info', p: 6, title: 'Weight goal period finished',
+        body: 'Compare start and end: weight, waist and your main lifts. If strength rose a lot and waist barely moved, most of the gain was useful. Set a new goal under Bodyweight.' }); break;
+      default: break;
+    }
+    if (ws.waist && ws.plan && ws.waist.change >= 3 && ws.status !== 'slow' && ws.status !== 'losing') out.push({ tone: 'warn', p: 6, title: 'Waist up ' + ws.waist.change + ' cm since the goal started',
+      body: 'A fast-growing waist means a good share of the gain is fat. Consider the slower end of your band.' });
+    return out;
+  }
+
   // ------------------------------------------------------------ data integrity
   function validateState(s) {
     return !!(s && typeof s === 'object' && typeof s.schema === 'number' && Array.isArray(s.sessions) && Array.isArray(s.runs));
@@ -464,6 +604,9 @@
     (inc.runs || []).forEach(r => { const mine = m.runs.find(x => x.id === r.id); if (mine && !mine.endedAt && r.endedAt) mine.endedAt = r.endedAt; });
     if (m.activeRunId && m.runs.some(r => r.id === m.activeRunId && r.endedAt)) m.activeRunId = null;
     if (!m.activeRunId) { const open = m.runs.filter(r => !r.endedAt).sort((a, b) => b.startedAt - a.startedAt)[0]; if (open) m.activeRunId = open.id; }
+    m.weighIns = union(base.weighIns, inc.weighIns).filter(alive).sort((a, b) => a.at - b.at);
+    if (!m.weightGoal && inc.weightGoal) m.weightGoal = inc.weightGoal;
+    if (m.weightGoal && dead[m.weightGoal.id]) m.weightGoal = null;
     if (m.settings && inc.settings && m.settings.bodyweight == null && inc.settings.bodyweight != null) m.settings.bodyweight = inc.settings.bodyweight;
     if ((inc.lastBackupAt || 0) > (m.lastBackupAt || 0)) m.lastBackupAt = inc.lastBackupAt;
     return m;
@@ -495,7 +638,8 @@
     DAY, round2, roundTo, mean, e1rm, score, validSets, summarise, suggestTarget, isStall, nextStallCount,
     finished, exposures, stallsFrom, targetFor, dayStart, weekStart, daysSince, sessionsInWeek, consistency,
     weekStreak, bestWeekStreak, runProgress, weeklySets, tonnage, liftSeries, prList, bestScoreBefore,
-    level, stats, BADGES, earnedBadges, insights, validateState, mergeState, migrateV2, TITLES
+    level, stats, BADGES, earnedBadges, insights, validateState, mergeState, migrateV2, TITLES,
+    PACES, liftMomentum, dailyWeights, weightTrend, weightRate, goalPlan, planAt, weightStatus, weightInsights
   };
   root.Engine = Engine;
   if (typeof module !== 'undefined' && module.exports) module.exports = Engine;

@@ -289,3 +289,24 @@ section.stats4 { margin-top: 12px; }
   .hero-num { font-size: 48px; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* bodyweight */
+.chip.bad { background: rgba(240, 96, 90, .15); color: var(--bad); }
+.wline { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin: 6px 0 2px; }
+.wline b { font-size: 26px; font-weight: 800; letter-spacing: -.6px; }
+.wline .chip { margin-left: auto; }
+.wdone { margin-top: 8px; color: var(--go); }
+.wform { margin-top: 10px; }
+.wform .steppers { margin-top: 0; }
+.st-row.solo input { border-radius: 10px; }
+.link svg { width: 15px; height: 15px; }
+.gform { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.paces { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 6px; }
+.pace { background: var(--s2); border: 1px solid var(--line); border-radius: 11px; padding: 10px 4px; display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 56px; }
+.pace b { font-size: 14px; }
+.pace small { font-size: 11px; color: var(--muted); }
+.pace.on { border-color: var(--accent); background: var(--accent-t); }
+.chart .wband { fill: rgba(82, 192, 138, .14); stroke: rgba(82, 192, 138, .35); stroke-width: 1; }
+.chart .wdot { fill: var(--muted); opacity: .75; }
+.wform .stepper:first-child { flex: 2 1 190px; }
+.wform .stepper:nth-child(2) { flex: 1 1 110px; min-width: 110px; }

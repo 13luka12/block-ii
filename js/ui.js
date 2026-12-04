@@ -3,13 +3,14 @@
   'use strict';
   const E = window.Engine, Store = window.Store, EX = window.EX, EXERCISES = window.EXERCISES;
   const MUSCLES = window.MUSCLES, PATTERNS = window.PATTERNS, BUILTIN = window.PROGRAMS;
-  const VERSION = window.APP_VERSION || '3.0.0';
+  const VERSION = window.APP_VERSION || '3.1.0';
   const app = document.getElementById('app');
   Store.setValidator(E.validateState);
 
   let state = null, loaded = false;
   const ui = { view: 'home', sheet: null, summary: null, chartEx: null, builder: null, editing: null, editVals: null,
-    homeDay: null, programId: null, undo: null, pickQuery: '', pickMuscle: null, snaps: null, histLimit: 15 };
+    homeDay: null, programId: null, undo: null, pickQuery: '', pickMuscle: null, snaps: null, histLimit: 15,
+    wDraft: null, goalDraft: null, wHist: 14 };
 
   // ------------------------------------------------------------ helpers
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -26,19 +27,21 @@
 
   function defaultState() {
     return { schema: 3, createdAt: Date.now(), customPrograms: [], runs: [], activeRunId: null, sessions: [], active: null,
-      settings: { bodyweight: null, sound: true, wakeLock: true }, lastBackupAt: null, lastSnapDay: null, deleted: [] };
+      settings: { bodyweight: null, sound: true, wakeLock: true }, lastBackupAt: null, lastSnapDay: null, deleted: [],
+      weighIns: [], weightGoal: null };
   }
   function normalise(s) {
     const d = defaultState();
     Object.keys(d).forEach(k => { if (s[k] === undefined) s[k] = d[k]; });
     s.settings = Object.assign({}, d.settings, s.settings || {});
-    ['customPrograms', 'runs', 'sessions', 'deleted'].forEach(k => { if (!Array.isArray(s[k])) s[k] = []; });
+    ['customPrograms', 'runs', 'sessions', 'deleted', 'weighIns'].forEach(k => { if (!Array.isArray(s[k])) s[k] = []; });
     if (s.active && (!Array.isArray(s.active.exercises))) s.active = null;
     if (s.active) { s.active.draft = s.active.draft || {}; if (typeof s.active.cursor !== 'number') s.active.cursor = 0; }
     return s;
   }
   const allPrograms = () => BUILTIN.concat(state.customPrograms || []);
   const getProgram = id => allPrograms().find(p => p.id === id) || null;
+  const wStatus = () => E.weightStatus(state.weighIns, state.weightGoal, Date.now());
   const activeRun = () => state.runs.find(r => r.id === state.activeRunId && !r.endedAt) || null;
 
   // If another running copy of the app saved since we last did, merge its data in first,
@@ -96,7 +99,7 @@
     else if (ui.view === 'summary' && ui.summary) h = viewSummary();
     else {
       if (ui.view === 'workout' || ui.view === 'summary') ui.view = 'home';
-      const views = { home: viewHome, progress: viewProgress, programs: viewPrograms, program: viewProgram, builder: viewBuilder, more: viewMore };
+      const views = { home: viewHome, progress: viewProgress, weight: viewWeight, programs: viewPrograms, program: viewProgram, builder: viewBuilder, more: viewMore };
       h = (state.active ? resumeBanner() : '') + '<main class="page">' + (views[ui.view] || viewHome)() + '</main>' + navBar();
     }
     app.innerHTML = h + sheetHtml();
@@ -110,7 +113,7 @@
   }
 
   function navBar() {
-    const item = (v, icon, label) => '<button class="nav-i ' + (ui.view === v || (v === 'programs' && (ui.view === 'program' || ui.view === 'builder')) ? 'on' : '') +
+    const item = (v, icon, label) => '<button class="nav-i ' + (ui.view === v || (v === 'programs' && (ui.view === 'program' || ui.view === 'builder')) || (v === 'progress' && ui.view === 'weight') ? 'on' : '') +
       '" data-act="nav" data-v="' + v + '">' + icon + '<span>' + label + '</span></button>';
     return '<nav class="nav">' + item('home', ICON.home, 'Home') + item('progress', ICON.chart, 'Progress') +
       item('programs', ICON.list, 'Programs') + item('more', ICON.more, 'More') + '</nav>';
@@ -137,7 +140,7 @@
       '<div class="hero-sub">' + (ds === null ? 'No sessions logged yet.' : ds === 0 ? 'You trained today. Nice.' :
         'Last: ' + esc(f[f.length - 1].dayName) + ', ' + fmtDate(f[f.length - 1].finishedAt)) + '</div></div></section>';
 
-    if (!run || !prog) return h + chooseProgram();
+    if (!run || !prog) return h + weightCard() + chooseProgram();
 
     const pr = E.runProgress(run, prog, f, now);
     const cons = E.consistency(f, prog.days.length, now, run.startedAt);
@@ -181,7 +184,8 @@
       (state.active ? '<button class="btn big" data-act="resume">Resume workout</button>'
         : '<button class="btn big" data-act="start-session" data-i="' + di + '">Start ' + esc(day.id) + ' · ' + esc(day.name) + '</button>') + '</section>';
 
-    const ins = E.insights({ sessions: f, EX, now, progress: pr, run, consistency: cons });
+    h += weightCard();
+    const ins = E.insights({ sessions: f, EX, now, progress: pr, run, consistency: cons, weight: wStatus() });
     if (ins.length) {
       h += '<section class="card"><div class="row-between"><div class="eyebrow">Coach</div><button class="link" data-act="nav" data-v="progress">All insights</button></div>' +
         ins.slice(0, 2).map(insightHtml).join('') + '</section>';
@@ -435,7 +439,7 @@
   function viewProgress() {
     const now = Date.now();
     const f = E.finished(state.sessions);
-    if (!f.length) return '<section class="card center"><div class="eyebrow">Progress</div><h2>Nothing here yet</h2><p class="muted">Finish your first session and your charts, records and coaching notes will appear here.</p></section>';
+    if (!f.length) return '<section class="card center"><div class="eyebrow">Progress</div><h2>Nothing here yet</h2><p class="muted">Finish your first session and your charts, records and coaching notes will appear here.</p></section>' + weightCard(true);
     const st = E.stats(state, allPrograms(), now);
     const run = activeRun(), prog = run && getProgram(run.programId);
     const pr = prog ? E.runProgress(run, prog, f, now) : null;
@@ -443,7 +447,8 @@
     let h = '<section class="card lvl"><div class="lvl-badge num">' + st.lvl.level + '</div><div class="lvl-txt"><div class="eyebrow">Level</div><h2>' + esc(st.lvl.title) + '</h2>' + xpBar(st.lvl) + '</div></section>';
     h += '<section class="stats4 card">' + stat(st.sessions, 'Sessions') + stat(st.prs, 'PRs') + stat((st.tonnage / 1000).toFixed(1) + 't', 'Lifted') + stat(st.streak + 'w', 'Streak', st.streak >= 2 ? 'go' : '') + '</section>';
 
-    const ins = E.insights({ sessions: f, EX, now, progress: pr, run, consistency: cons });
+    const ins = E.insights({ sessions: f, EX, now, progress: pr, run, consistency: cons, weight: wStatus() });
+    h += weightCard(true);
     h += '<section class="card"><div class="eyebrow">Coach review</div>' + (ins.length ? ins.map(insightHtml).join('') : '<p class="muted">Nothing to flag. Keep doing what you are doing.</p>') + '</section>';
 
     // lift chart
@@ -535,6 +540,167 @@
     }
     const W = L + cols * (size + gap), H = 7 * (size + gap);
     return '<svg class="heat" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Training days over the last 12 weeks">' + g + '</svg>';
+  }
+
+  // ------------------------------------------------------------ BODYWEIGHT
+  const STATUS_CHIP = { on: ['go', 'On pace'], slow: ['warn', 'Too slow'], fast: ['warn', 'Too fast'], losing: ['bad', 'Losing'],
+    learning: ['', 'Learning trend'], ended: ['', 'Goal ended'] };
+  const sgn = v => (v > 0 ? '+' : '') + num(v);
+  const f1 = v => (v == null ? '—' : (Math.round(v * 10) / 10).toFixed(1));
+  const todayEntry = () => (state.weighIns || []).filter(x => E.dayStart(x.at) === E.dayStart(Date.now())).sort((a, b) => b.at - a.at)[0] || null;
+  function wDraft() {
+    if (!ui.wDraft) {
+      const t = todayEntry(), last = (state.weighIns || []).slice().sort((a, b) => b.at - a.at)[0];
+      ui.wDraft = { kg: t ? num(t.kg) : last ? num(last.kg) : '', waist: t && t.waist ? num(t.waist) : '' };
+    }
+    return ui.wDraft;
+  }
+  function statusChip(ws) {
+    const c = STATUS_CHIP[ws.status];
+    return c ? '<span class="chip ' + c[0] + '">' + c[1] + '</span>' : '';
+  }
+  function weighForm(full) {
+    const v = wDraft(), t = todayEntry();
+    return '<div class="wform"><div class="steppers">' +
+      '<div class="stepper"><label for="w-kg">Weight kg</label><div class="st-row"><button data-act="w-step" data-d="-1" aria-label="Decrease">−</button>' +
+      '<input id="w-kg" type="text" inputmode="decimal" autocomplete="off" value="' + esc(v.kg) + '" placeholder="kg"><button data-act="w-step" data-d="1" aria-label="Increase">+</button></div></div>' +
+      (full ? '<div class="stepper"><label for="w-waist">Waist cm (optional)</label><div class="st-row solo"><input id="w-waist" type="text" inputmode="decimal" autocomplete="off" value="' + esc(v.waist) + '" placeholder="at navel"></div></div>' : '') +
+      '</div><button class="btn" data-act="w-log">' + (t ? 'Update today’s weigh-in' : 'Log weigh-in') + '</button></div>';
+  }
+
+  // Compact card for Home and Progress.
+  function weightCard(summaryOnly) {
+    const ws = wStatus(), t = todayEntry();
+    let h = '<section class="card wcard"><div class="row-between"><div class="eyebrow">Bodyweight</div><button class="link" data-act="nav" data-v="weight">' +
+      (ws.plan ? 'Goal & trend' : 'Set a goal') + ' ' + ICON.right + '</button></div>';
+    if (ws.last) {
+      h += '<div class="wline"><b class="num">' + f1(ws.trend) + ' kg</b><span class="muted small">trend</span>' + statusChip(ws) + '</div>' +
+        '<div class="muted small num">' + (ws.rate ? sgn(ws.rate.kgPerWeek) + ' kg/week over ' + ws.rate.span + ' days' : 'Rate needs 4+ weigh-ins over 10+ days') +
+        (ws.plan && ws.status !== 'ended' ? ' · target ' + num(ws.plan.lo) + '–' + num(ws.plan.hi) : '') + '</div>';
+    } else h += '<p class="muted">Weigh in most mornings and the app will track your real trend, not the daily noise.</p>';
+    if (!summaryOnly) h += t ? '<div class="muted small wdone">Today: ' + kg(t.kg) + ' ✓</div>' : weighForm(false);
+    return h + '</section>';
+  }
+
+  function viewWeight() {
+    const now = Date.now(), ws = wStatus(), plan = ws.plan;
+    let h = '<button class="back" data-act="nav" data-v="progress">' + ICON.left + ' Progress</button>';
+    h += '<section class="card"><div class="eyebrow">Bodyweight</div><h2>' + (ws.last ? f1(ws.trend) + ' kg trend' : 'Start tracking') + ' ' + statusChip(ws) + '</h2>' +
+      '<p class="muted small">Weigh in most mornings: after the toilet, before food or drink, same scale. The app smooths out water and gut swings, so only the trend matters.</p>' +
+      weighForm(true) + '</section>';
+
+    if (ws.last) {
+      const first = plan ? ws.daily.find(p => p.day >= E.dayStart(plan.startAt)) : ws.daily[0];
+      const change = first ? E.round2(ws.trend - first.trend) : 0;
+      h += '<section class="card"><div class="stats3">' +
+        stat(ws.rate ? sgn(ws.rate.kgPerWeek) : '—', 'kg / week', ws.status === 'on' ? 'go' : ['slow', 'fast', 'losing'].indexOf(ws.status) > -1 ? 'warn' : '') +
+        stat(sgn(Math.round(change * 10) / 10), plan ? 'Since goal' : 'Since first') +
+        stat(ws.projected != null ? f1(ws.projected) : plan ? '—' : ws.daysSince === 0 ? 'Today' : ws.daysSince + 'd', ws.projected != null ? 'Projected end' : plan ? 'Projected end' : 'Last weigh-in') + '</div>' +
+        weightChart(ws, now) +
+        '<div class="muted small">Dots are daily weigh-ins, the line is your smoothed trend' + (plan ? ', the shaded band is your planned path' : '') + '.</div></section>';
+      const mom = E.liftMomentum(state.sessions, now);
+      const ins = E.weightInsights(ws, { stalled: mom.stalled.length, climbing: mom.climbing.length });
+      if (ins.length) h += '<section class="card"><div class="eyebrow">Coach</div>' + ins.map(insightHtml).join('') + '</section>';
+    }
+
+    h += plan && !ui.goalDraft ? goalSummary(ws) : goalForm(ws);
+
+    if (ws.daily.length) {
+      const rows = ws.daily.slice().reverse();
+      h += '<section class="card"><div class="eyebrow">Weigh-ins</div>' + rows.slice(0, ui.wHist).map(p =>
+        '<div class="li"><span>' + fmtDate(p.day) + '<br><small class="muted num">trend ' + f1(p.trend) + (p.waist ? ' · waist ' + f1(p.waist) + ' cm' : '') + '</small></span>' +
+        '<span><b class="num">' + f1(p.kg) + ' kg</b> <button class="icon-btn sm danger" data-act="w-del" data-day="' + p.day + '" data-confirm="Delete?" aria-label="Delete weigh-in">' + ICON.x + '</button></span></div>').join('') +
+        (rows.length > ui.wHist ? '<button class="btn ghost" data-act="w-more">Show more</button>' : '') + '</section>';
+    }
+    return h;
+  }
+
+  function goalSummary(ws) {
+    const p = ws.plan, now = Date.now();
+    const weeksIn = Math.max(0, Math.min(p.weeks, Math.floor((now - p.startAt) / (7 * E.DAY))));
+    return '<section class="card"><div class="eyebrow">Goal · ' + esc(p.label) + ' gain</div>' +
+      '<h3>Week ' + Math.min(p.weeks, weeksIn + 1) + ' of ' + p.weeks + '</h3>' +
+      '<div class="li"><span>Started</span><b class="num">' + kg(p.startKg) + ' · ' + fmtShort(p.startAt) + '</b></div>' +
+      '<div class="li"><span>Target rate</span><b class="num">' + num(p.lo) + '–' + num(p.hi) + ' kg/week</b></div>' +
+      (ws.band ? '<div class="li"><span>Planned range today</span><b class="num">' + num(ws.band[0]) + '–' + num(ws.band[1]) + ' kg' +
+        (ws.offPlan ? ' <span class="chip ' + (ws.offPlan < 0 ? 'warn' : 'warn') + '">' + sgn(ws.offPlan) + '</span>' : '') + '</b></div>' : '') +
+      '<div class="li"><span>End (' + fmtShort(p.endAt) + ')</span><b class="num">' + num(p.endLo) + '–' + num(p.endHi) + ' kg</b></div>' +
+      (ws.protein ? '<div class="li"><span>Protein</span><b class="num">' + ws.protein[0] + '–' + ws.protein[1] + ' g/day</b></div>' : '') +
+      (ws.waist ? '<div class="li"><span>Waist</span><b class="num">' + f1(ws.waist.from) + ' → ' + f1(ws.waist.to) + ' cm (' + sgn(ws.waist.change) + ')</b></div>' : '') +
+      '<p class="muted small">Judge the rate, not the gap: if you are behind, don’t binge to catch up, just get the rate into the band. The scale can’t tell muscle from fat, so read it alongside your lifts and waist.</p>' +
+      '<div class="btn-row"><button class="btn ghost" data-act="goal-edit">Edit goal</button><button class="btn ghost danger" data-act="goal-end" data-confirm="Tap again to end goal">End goal</button></div></section>';
+  }
+
+  function goalDraft(ws) {
+    if (!ui.goalDraft) ui.goalDraft = { startKg: ws.trend != null ? num(ws.trend) : '', weeks: 26, pace: 'moderate', editing: false };
+    return ui.goalDraft;
+  }
+  function goalPreview() {
+    const g = ui.goalDraft, start = parseFloat(String(g.startKg).replace(',', '.'));
+    if (!(start > 30 && start < 300)) return '<p class="muted small">Enter your starting weight.</p>';
+    const p = E.goalPlan({ startKg: start, startAt: Date.now(), weeks: g.weeks, pace: g.pace });
+    return '<p class="lead num">Gain <b>' + num(p.lo) + '–' + num(p.hi) + ' kg a week</b>, finishing around <b>' + num(p.endLo) + '–' + num(p.endHi) + ' kg</b> by ' + fmtShort(p.endAt) + '.</p>' +
+      '<p class="muted small">' + esc(E.PACES[p.pace].desc) + ' Protein: about ' + Math.round(start * 1.6) + '–' + Math.round(start * 2.2) + ' g a day (1.6–2.2 g/kg).</p>';
+  }
+  function goalForm(ws) {
+    const g = goalDraft(ws);
+    return '<section class="card" id="goal-form"><div class="eyebrow">' + (g.editing ? 'Edit goal' : 'Weight-gain goal') + '</div><h3>Lean gain plan</h3>' +
+      '<div class="gform"><label class="fld">Starting weight (kg)<input id="g-start" inputmode="decimal" value="' + esc(g.startKg) + '"></label>' +
+      '<label class="fld">Length<select data-act-change="g-weeks">' + [[13, '3 months'], [17, '4 months'], [26, '6 months'], [39, '9 months'], [52, '12 months']]
+        .map(o => '<option value="' + o[0] + '"' + (o[0] === g.weeks ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></label></div>' +
+      '<div class="eyebrow pad">Pace</div><div class="paces">' + Object.keys(E.PACES).map(k => '<button class="pace ' + (g.pace === k ? 'on' : '') + '" data-act="g-pace" data-v="' + k + '"><b>' + E.PACES[k].label +
+        '</b><small class="num">' + E.PACES[k].lo + '–' + E.PACES[k].hi + '%/wk</small></button>').join('') + '</div>' +
+      '<div id="g-preview">' + goalPreview() + '</div>' +
+      '<div class="btn-row"><button class="btn" data-act="goal-save">' + (g.editing ? 'Save goal' : 'Start goal') + '</button>' +
+      (g.editing ? '<button class="btn ghost" data-act="goal-cancel">Cancel</button>' : '') + '</div></section>';
+  }
+
+  function logWeight() {
+    const v = wDraft();
+    const k = parseFloat(String(v.kg).trim().replace(',', '.'));
+    if (!(k > 20 && k < 400)) return toast('Enter your weight in kg');
+    const wRaw = String(v.waist || '').trim().replace(',', '.');
+    const waist = wRaw === '' ? null : parseFloat(wRaw);
+    if (waist != null && !(waist > 30 && waist < 250)) return toast('Waist should be in cm');
+    const t = todayEntry();
+    if (t) { t.kg = E.round2(k); t.at = Date.now(); if (waist != null) t.waist = E.round2(waist); }
+    else state.weighIns.push(Object.assign({ id: 'w-' + uid(), at: Date.now(), kg: E.round2(k) }, waist != null ? { waist: E.round2(waist) } : {}));
+    const ws = wStatus();
+    if (ws.trend) state.settings.bodyweight = Math.round(ws.trend * 10) / 10;
+    ui.wDraft = null;
+    save(); render();
+    toast((t ? 'Updated: ' : 'Logged: ') + num(k) + ' kg');
+  }
+
+  function weightChart(ws, now) {
+    const pts = ws.daily;
+    if (pts.length < 2) return '<div class="chart-empty muted">Log a second weigh-in to see your trend.</div>';
+    const plan = ws.plan;
+    const W = 340, H = 180, L = 38, R = 12, T = 12, B = 24;
+    let x0 = pts[0].day, x1 = Math.max(pts[pts.length - 1].day, E.dayStart(now)) + 2 * E.DAY;
+    if (plan) x0 = Math.min(x0, E.dayStart(plan.startAt));
+    const ys = pts.map(p => p.kg).concat(pts.map(p => p.trend));
+    let band = null;
+    if (plan) {
+      const a = Math.max(x0, plan.startAt), b = Math.min(x1, plan.endAt);
+      if (b > a) { const pa = E.planAt(plan, a), pb = E.planAt(plan, b); band = { a, b, pa, pb }; ys.push(pa[0], pb[1]); }
+    }
+    let lo = Math.min(...ys), hi = Math.max(...ys);
+    const pad = Math.max((hi - lo) * 0.12, 0.4); lo -= pad; hi += pad;
+    const X = t => L + (W - L - R) * (t - x0) / Math.max(1, x1 - x0);
+    const Y = v => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+    let g = '';
+    for (let k = 0; k <= 3; k++) {
+      const v = lo + (hi - lo) * k / 3, y = Y(v);
+      g += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y + '" y2="' + y + '" class="grid"/><text x="' + (L - 6) + '" y="' + (y + 4) + '" class="axis" text-anchor="end">' + v.toFixed(1) + '</text>';
+    }
+    if (band) g += '<polygon class="wband" points="' + [[band.a, band.pa[0]], [band.b, band.pb[0]], [band.b, band.pb[1]], [band.a, band.pa[1]]].map(q => X(q[0]).toFixed(1) + ',' + Y(q[1]).toFixed(1)).join(' ') + '"/>';
+    g += pts.map(p => '<circle cx="' + X(p.day).toFixed(1) + '" cy="' + Y(p.kg).toFixed(1) + '" r="2.6" class="wdot"><title>' + fmtShort(p.day) + ': ' + f1(p.kg) + ' kg</title></circle>').join('');
+    g += '<path class="line" d="' + pts.map((p, i) => (i ? 'L' : 'M') + X(p.day).toFixed(1) + ' ' + Y(p.trend).toFixed(1)).join(' ') + '"/>';
+    const lp = pts[pts.length - 1];
+    g += '<text x="' + (L + 2) + '" y="' + (H - 6) + '" class="axis">' + fmtShort(x0) + '</text><text x="' + (W - R) + '" y="' + (H - 6) + '" class="axis" text-anchor="end">' + fmtShort(x1) + '</text>' +
+      '<text x="' + Math.min(X(lp.day), W - R) + '" y="' + Math.max(Y(lp.trend) - 9, 10) + '" class="val" text-anchor="end">' + f1(lp.trend) + ' kg</text>';
+    return '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Bodyweight trend">' + g + '</svg>';
   }
 
   // ------------------------------------------------------------ PROGRAMS
@@ -637,7 +803,7 @@
         '<button class="btn-sm ghost" data-act="snap-restore" data-id="' + s.id + '" data-confirm="Restore?">Restore</button></div>').join('') : '<p class="muted small">No snapshots yet.</p>') : '') + '</section>';
 
     h += '<section class="card"><div class="eyebrow">Settings</div>' +
-      '<label class="fld">Bodyweight (kg). Used for chin-up, dip and other bodyweight-lift strength estimates<input id="set-bw" inputmode="decimal" value="' + esc(state.settings.bodyweight == null ? '' : state.settings.bodyweight) + '" placeholder="optional"></label>' +
+      '<label class="fld">Bodyweight (kg). Used for chin-up, dip and other bodyweight-lift strength estimates. Updates itself from your weigh-ins<input id="set-bw" inputmode="decimal" value="' + esc(state.settings.bodyweight == null ? '' : state.settings.bodyweight) + '" placeholder="optional"></label>' +
       '<label class="chk"><input type="checkbox" data-set="sound"' + (state.settings.sound ? ' checked' : '') + '> Sound and vibration when rest ends</label>' +
       '<label class="chk"><input type="checkbox" data-set="wakeLock"' + (state.settings.wakeLock ? ' checked' : '') + '> Keep screen on during workouts</label></section>';
 
@@ -919,6 +1085,35 @@
       case 'rest-skip': if (a) { a.rest = null; save(); render(); } return;
       case 'finish': return finishSession();
       case 'discard': state.deleted.push(a.id); state.active = null; ui.editing = null; save(); toast('Workout discarded'); return setView('home');
+      // bodyweight
+      case 'w-step': {
+        const v = wDraft(); let x = parseFloat(String(v.kg).replace(',', '.'));
+        if (isNaN(x)) x = state.settings.bodyweight || 70;
+        v.kg = num(Math.max(20, x + (+ds.d) * 0.1));
+        const inp = document.getElementById('w-kg'); if (inp) inp.value = v.kg;
+        return;
+      }
+      case 'w-log': return logWeight();
+      case 'w-more': ui.wHist += 30; return render();
+      case 'w-del': {
+        const day = +ds.day;
+        const gone = state.weighIns.filter(x => E.dayStart(x.at) === day);
+        state.weighIns = state.weighIns.filter(x => E.dayStart(x.at) !== day);
+        gone.forEach(x => state.deleted.push(x.id));
+        ui.wDraft = null; save(); render(); return toast('Weigh-in deleted');
+      }
+      case 'g-pace': ui.goalDraft.pace = ds.v; return render();
+      case 'goal-edit': { const gl = state.weightGoal; ui.goalDraft = { startKg: num(gl.startKg), weeks: gl.weeks, pace: gl.pace, editing: true }; render(); const el2 = document.getElementById('goal-form'); if (el2 && el2.scrollIntoView) el2.scrollIntoView(); return; }
+      case 'goal-cancel': ui.goalDraft = null; return render();
+      case 'goal-save': {
+        const g = ui.goalDraft, start = parseFloat(String(g.startKg).replace(',', '.'));
+        if (!(start > 30 && start < 300)) return toast('Enter your starting weight');
+        const old = state.weightGoal;
+        state.weightGoal = g.editing && old ? Object.assign({}, old, { startKg: E.round2(start), weeks: g.weeks, pace: g.pace })
+          : { id: 'goal-' + uid(), startKg: E.round2(start), startAt: Date.now(), weeks: g.weeks, pace: g.pace };
+        ui.goalDraft = null; save(); render(); return toast(g.editing ? 'Goal updated' : 'Goal started');
+      }
+      case 'goal-end': if (state.weightGoal) { state.deleted.push(state.weightGoal.id); state.weightGoal = null; } ui.goalDraft = null; save(); render(); return toast('Goal ended. Weigh-ins kept');
       // more
       case 'export': return download();
       case 'share-backup': return shareBackup();
@@ -960,6 +1155,11 @@
       if (t.dataset.b === 'name') b.name = t.value;
       else if (t.dataset.b === 'dayname') b.days[+t.dataset.d].name = t.value;
       else if (t.dataset.b === 'slot') b.days[+t.dataset.d].slots[+t.dataset.s][t.dataset.k] = t.value;
+    } else if (t.id === 'w-kg' || t.id === 'w-waist') {
+      wDraft()[t.id === 'w-kg' ? 'kg' : 'waist'] = t.value;
+    } else if (t.id === 'g-start' && ui.goalDraft) {
+      ui.goalDraft.startKg = t.value;
+      const pv = document.getElementById('g-preview'); if (pv) pv.innerHTML = goalPreview();
     } else if (t.id === 'set-bw') {
       const v = parseFloat(t.value.replace(',', '.'));
       state.settings.bodyweight = v > 20 && v < 400 ? E.round2(v) : null; saveSoon();
@@ -969,6 +1169,7 @@
     const t = ev.target;
     if (t.dataset.actChange === 'chart-ex') { ui.chartEx = t.value; render(); }
     else if (t.dataset.actChange === 'import' && t.files && t.files[0]) importFile(t.files[0]);
+    else if (t.dataset.actChange === 'g-weeks' && ui.goalDraft) { ui.goalDraft.weeks = +t.value; const pv = document.getElementById('g-preview'); if (pv) pv.innerHTML = goalPreview(); }
     else if (t.dataset.b === 'weeks' && ui.builder) ui.builder.weeks = +t.value;
     else if (t.dataset.b === 'deload' && ui.builder) ui.builder.deloadFinal = t.checked;
     else if (t.dataset.set) { state.settings[t.dataset.set] = t.checked; save(); }
@@ -976,6 +1177,7 @@
   // Enter on the weight/reps keyboard logs the set
   app.addEventListener('keydown', ev => {
     if (ev.key === 'Enter' && (ev.target.id === 'in-w' || ev.target.id === 'in-r')) { ev.preventDefault(); logSet(); }
+    if (ev.key === 'Enter' && (ev.target.id === 'w-kg' || ev.target.id === 'w-waist')) { ev.preventDefault(); logWeight(); }
   });
 
   // ------------------------------------------------------------ timer, sound, wake lock
@@ -1032,7 +1234,7 @@
     if (ev.key !== Store.KEY || !loaded) return;
     if (syncRemote()) {
       if (!state.active && ui.view === 'workout') ui.view = 'home';
-      const typing = document.activeElement && /^(in-w|in-r|pick-q|set-bw)$/.test(document.activeElement.id);
+      const typing = document.activeElement && /^(in-w|in-r|pick-q|set-bw|w-kg|w-waist|g-start)$/.test(document.activeElement.id);
       if (!typing && ui.view !== 'builder') render();
     }
   });

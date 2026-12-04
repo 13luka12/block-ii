@@ -1,6 +1,6 @@
 // Bump VERSION on every release so phones pick up the new files.
 // Only app code is cached here. Training data lives in IndexedDB/localStorage and is never touched.
-const VERSION = 'v3.0.0';
+const VERSION = 'v3.1.0';
 const CACHE = 'block-ii-' + VERSION;
 const FILES = ['./', './index.html', './css/app.css', './js/exercises.js', './js/programs.js', './js/engine.js', './js/store.js', './js/ui.js',
   './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-maskable-512.png'];
