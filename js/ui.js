@@ -3,7 +3,7 @@
   'use strict';
   const E = window.Engine, Store = window.Store, EX = window.EX, EXERCISES = window.EXERCISES;
   const MUSCLES = window.MUSCLES, PATTERNS = window.PATTERNS, BUILTIN = window.PROGRAMS;
-  const VERSION = window.APP_VERSION || '3.1.0';
+  const VERSION = window.APP_VERSION || '3.2.0';
   const app = document.getElementById('app');
   Store.setValidator(E.validateState);
 
@@ -72,7 +72,26 @@
     more: sv('M5 12h.01M12 12h.01M19 12h.01'),
     down: sv('M6 9l6 6 6-6'), left: sv('M15 18l-6-6 6-6'), right: sv('M9 18l6-6-6-6'),
     x: sv('M18 6L6 18M6 6l12 12'), plus: sv('M12 5v14M5 12h14'), info: sv('M12 16v-4M12 8h.01M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z'),
-    up: sv('M18 15l-6-6-6 6'), swap: sv('M7 7h13l-3-3M17 17H4l3 3')
+    up: sv('M18 15l-6-6-6 6'), swap: sv('M7 7h13l-3-3M17 17H4l3 3'), check: sv('M5 12.5l4.5 4.5L19 7')
+  };
+  // Badge icons: one line set, same stroke as the rest of the app.
+  const BICON = {
+    first: sv('M5 21V4M5 4h11l-2 4 2 4H5'),
+    s10: sv('M4 6h16v14H4zM4 10h16M8 3v4M16 3v4'),
+    s25: sv('M17 2l3 3-3 3M4 11V9a4 4 0 0 1 4-4h12M7 22l-3-3 3-3M20 13v2a4 4 0 0 1-4 4H4'),
+    s50: sv('M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9L7 7M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1'),
+    s100: sv('M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z'),
+    pr1: sv('M8 4h8v5a4 4 0 0 1-8 0zM8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8 21h8M9 17h6'),
+    pr10: sv('M7 3l5 9 5-9M12 12a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9z'),
+    pr25: sv('M3 17l6-6 4 4 8-8M15 7h6v6'),
+    st4: sv('M12 3c1 4 5 5 5 10a5 5 0 0 1-10 0c0-3 2-4 2-6 1 1 2 2 2 3 1-2 1-5 1-7z'),
+    st8: sv('M13 2L4 14h7l-1 8 9-12h-7z'),
+    t10: sv('M12 3l9 5-9 5-9-5zM3 13l9 5 9-5'),
+    t100: sv('M3 21h18M5 21V10l7-5 7 5v11M9 21v-6h6v6'),
+    c100: sv('M6 7v10M3 9v6M18 7v10M21 9v6M6 12h12'),
+    d1: sv('M20 14a8 8 0 1 1-10-10 6.5 6.5 0 0 0 10 10z'),
+    run1: sv('M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12l3 3 5-6'),
+    run3: sv('M4 20h4v-5h4v-5h4V5h4')
   };
 
   // ------------------------------------------------------------ toast (lives outside #app so renders don't wipe it)
@@ -136,8 +155,8 @@
 
     h += '<section class="hero card">' +
       '<div class="hero-num num ' + (ds >= 4 ? 'warn' : ds === 0 ? 'go' : '') + '">' + (ds === null ? '—' : ds === 0 ? '0' : ds) + '</div>' +
-      '<div class="hero-txt"><div class="eyebrow">' + (ds === 0 ? 'Days since last workout' : 'Days since last workout') + '</div>' +
-      '<div class="hero-sub">' + (ds === null ? 'No sessions logged yet.' : ds === 0 ? 'You trained today. Nice.' :
+      '<div class="hero-txt"><div class="eyebrow">Days since last workout</div>' +
+      '<div class="hero-sub">' + (ds === null ? 'No sessions logged yet' : ds === 0 ? 'Trained today' :
         'Last: ' + esc(f[f.length - 1].dayName) + ', ' + fmtDate(f[f.length - 1].finishedAt)) + '</div></div></section>';
 
     if (!run || !prog) return h + weightCard() + chooseProgram();
@@ -163,7 +182,7 @@
       stat(E.stats(state, allPrograms(), now).lvl.level, 'Level') + '</div></section>';
 
     if (pr.complete) {
-      h += '<section class="card accent"><div class="eyebrow">Program complete 🎓</div>' +
+      h += '<section class="card accent"><div class="eyebrow">Program complete</div>' +
         '<p class="lead">You finished ' + esc(prog.name) + '. Six weeks is a good point to rotate: a new program changes the stimulus, while progression on your main lifts carries over.</p>' +
         '<div class="btn-row"><button class="btn" data-act="nav" data-v="programs">Choose next program</button>' +
         '<button class="btn ghost" data-act="start-run" data-id="' + prog.id + '">Repeat it</button></div></section>';
@@ -223,7 +242,7 @@
     const days = state.lastBackupAt ? (Date.now() - state.lastBackupAt) / E.DAY : 99;
     if (since < 3 && days < 7) return '';
     return '<section class="card nudge"><div><b>Back up your log</b><p class="muted">' + (state.lastBackupAt ? since + ' sessions since your last backup.' : 'No backup yet.') +
-      ' Saving a copy to Google Drive takes one tap.</p></div><button class="btn" data-act="share-backup">Back up now</button></section>';
+      ' Saving a copy to Google Drive takes one tap.</p></div><button class="btn ghost" data-act="share-backup">Back up now</button></section>';
   }
 
   // ------------------------------------------------------------ WORKOUT
@@ -311,6 +330,7 @@
       '<div class="muted num">' + cur.planned + ' × ' + cur.low + '–' + cur.high + ' ' + unit + (d.side ? ' per side' : '') + ' · rest ' + fmtRest(cur.rest) + (d.added ? ' · log added kg' : '') + '</div>';
 
     h += '<div class="coach ' + (t.action || '') + '"><div class="coach-t"><b class="num">' + (t.weight == null ? 'Pick a load' : kg(t.weight)) + '</b><span class="num">× ' + t.reps + ' ' + unit + '</span></div>' +
+      barbellHtml(cur.exId, t.weight) +
       '<div class="coach-why">' + esc(t.reason || '') + '</div>' +
       (t.last ? '<div class="coach-last num">Last ' + fmtShort(t.last.at) + ': ' + t.last.sets.map(s => num(s.w) + '×' + s.r).join(' · ') + '</div>' : '') + '</div>';
 
@@ -325,7 +345,7 @@
         (ui.editing != null ? '<button class="btn ghost" data-act="cancel-edit">Cancel edit</button>' : '') + '</div>';
     } else {
       const ni = nextIncomplete(a, a.cursor);
-      h += '<div class="alldone"><b>All ' + cur.planned + ' sets done ✓</b>' +
+      h += '<div class="alldone"><b>' + ICON.check + 'All ' + cur.planned + ' sets done</b>' +
         (ni > -1 ? '<button class="btn big" data-act="goto" data-i="' + ni + '">Next: ' + esc(exName(a.exercises[ni].exId)) + '</button>' : '<button class="btn big" data-act="finish">Finish workout</button>') + '</div>';
     }
     h += '<div class="sets">';
@@ -335,7 +355,7 @@
         h += '<div class="set logged ' + (ui.editing === i ? 'editing' : '') + '"><button class="set-hit" data-act="edit-set" data-i="' + i + '">' +
           '<span class="set-no">' + (i + 1) + '</span><span class="num set-val">' + kg(s.w) + ' × ' + s.r + '</span>' +
           (typeof s.rir === 'number' ? '<span class="rirtag">' + (s.rir >= 3 ? '3+' : s.rir) + ' RIR</span>' : '') +
-          (s.pr ? '<span class="prtag">PR</span>' : '') + '<span class="set-ok">✓</span></button>' +
+          (s.pr ? '<span class="prtag">PR</span>' : '') + '<span class="set-ok">' + ICON.check + '</span></button>' +
           '<button class="set-x" data-act="del-set" data-i="' + i + '" aria-label="Remove set ' + (i + 1) + '">' + ICON.x + '</button></div>';
       } else {
         const now = i === cur.sets.length && ui.editing == null;
@@ -350,6 +370,35 @@
       '<button class="btn-sm ghost" data-act="pick" data-mode="add">' + ICON.plus + ' Exercise</button>' +
       '<button class="btn-sm ghost danger" data-act="del-ex" data-confirm="Remove?">' + ICON.x + ' Remove</button></div>';
     return h + '</section>';
+  }
+  // The target load drawn as a loaded barbell (20 kg bar, competition plate colours).
+  const PLATES = [
+    { kg: 25, fill: '#c23a32', h: 92, w: 16 }, { kg: 20, fill: '#2f5fa8', h: 92, w: 14 }, { kg: 15, fill: '#c9a22c', h: 92, w: 12 },
+    { kg: 10, fill: '#2f7d4c', h: 92, w: 10 }, { kg: 5, fill: '#dcdcd8', h: 64, w: 9 }, { kg: 2.5, fill: '#c23a32', h: 52, w: 7 }, { kg: 1.25, fill: '#a7a9ae', h: 42, w: 6 }];
+  function plateMath(total, bar) {
+    let side = (total - bar) / 2;
+    const out = [];
+    PLATES.forEach(p => { while (side >= p.kg - 1e-9) { out.push(p); side = E.round2(side - p.kg); } });
+    return { plates: out, rest: E.round2(side * 2) };
+  }
+  function barbellHtml(exId, w) {
+    const d = EX[exId];
+    if (!d || d.equip !== 'barbell' || d.added || !(w >= 20)) return '';
+    const pm = plateMath(w, 20);
+    const W = 320, H = 100, cy = 50, inL = 108, inR = 212;
+    let g = '<rect class="bar-shaft" x="0" y="' + (cy - 3) + '" width="' + W + '" height="6" rx="3"/>' +
+      '<rect class="bar-sleeve" x="0" y="' + (cy - 5) + '" width="' + (inL - 6) + '" height="10" rx="2"/><rect class="bar-sleeve" x="' + (inR + 6) + '" y="' + (cy - 5) + '" width="' + (W - inR - 6) + '" height="10" rx="2"/>' +
+      '<rect class="bar-collar" x="' + (inL - 6) + '" y="' + (cy - 9) + '" width="6" height="18" rx="1"/><rect class="bar-collar" x="' + inR + '" y="' + (cy - 9) + '" width="6" height="18" rx="1"/>';
+    let xr = inR + 7, xl = inL - 7;
+    pm.plates.forEach(p => {
+      const y = cy - p.h / 2;
+      g += '<rect x="' + xr + '" y="' + y + '" width="' + p.w + '" height="' + p.h + '" rx="2" fill="' + p.fill + '"/>';
+      g += '<rect x="' + (xl - p.w) + '" y="' + y + '" width="' + p.w + '" height="' + p.h + '" rx="2" fill="' + p.fill + '"/>';
+      xr += p.w + 1; xl -= p.w + 1;
+    });
+    const list = pm.plates.length ? pm.plates.map(p => num(p.kg)).join(' + ') : 'empty bar';
+    return '<div class="barbell"><svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Barbell loaded to ' + num(w) + ' kg">' + g + '</svg>' +
+      '<div class="barbell-cap num"><span>Per side: ' + list + (pm.rest > 0 ? ' (+' + num(pm.rest) + ' to make up)' : '') + '</span><span>20 kg bar</span></div></div>';
   }
   function stepper(f, label, val, mode) {
     return '<div class="stepper"><label for="in-' + f + '">' + label + '</label><div class="st-row">' +
@@ -386,7 +435,7 @@
         if (ni > -1) { a.cursor = ni; startRest(cur.rest, 'Rest, then ' + exName(a.exercises[ni].exId)); }
         else a.rest = null;
       }
-      if (set.pr) toast('🏆 New PR: ' + kg(w) + ' × ' + r + ' (est. 1RM ' + kg(Math.round(E.e1rm(w, r))) + ')');
+      if (set.pr) toast('New PR: ' + kg(w) + ' × ' + r + ' (est. 1RM ' + kg(Math.round(E.e1rm(w, r))) + ')');
     }
     save(); render();
   }
@@ -421,10 +470,10 @@
     return '<main class="page summary"><section class="card center">' +
       '<div class="eyebrow">Session complete</div><h1>' + esc(s.dayName) + '</h1>' +
       '<div class="xp-pop num">+' + s.xp + ' XP</div>' +
-      (up ? '<div class="levelup">Level up! Level ' + L.level + ': ' + esc(L.title) + '</div>' : '') +
+      (up ? '<div class="levelup">Level up: level ' + L.level + ': ' + esc(L.title) + '</div>' : '') +
       xpBar(L) + '</section>' +
       '<section class="stats4 card">' + stat(s.sets, 'Sets') + stat((s.tonnage / 1000).toFixed(1) + 't', 'Volume') + stat(s.mins + 'm', 'Duration') + stat(s.prs.length, 'PRs', s.prs.length ? 'go' : '') + '</section>' +
-      (s.prs.length ? '<section class="card"><div class="eyebrow">Personal records</div>' + s.prs.map(p => '<div class="li"><span>🏆 ' + esc(exName(p.exId)) + '</span><span class="num">' + kg(p.w) + ' × ' + p.r + '</span></div>').join('') + '</section>' : '') +
+      (s.prs.length ? '<section class="card"><div class="eyebrow">Personal records</div>' + s.prs.map(p => '<div class="li"><span>' + esc(exName(p.exId)) + '</span><span class="num">' + kg(p.w) + ' × ' + p.r + '</span></div>').join('') + '</section>' : '') +
       (s.badges.length ? '<section class="card"><div class="eyebrow">Badges unlocked</div><div class="badges">' + s.badges.map(b => badgeHtml(b, true)).join('') + '</div></section>' : '') +
       backupNudge() +
       '<button class="btn big" data-act="nav" data-v="home">Done</button></main>';
@@ -433,7 +482,7 @@
     return '<div class="xp"><div class="row-between small"><span>Level ' + L.level + ' · ' + esc(L.title) + '</span><span class="num muted">' + L.into + ' / ' + L.span + ' XP</span></div>' +
       '<div class="bar"><i style="width:' + Math.round(L.into / L.span * 100) + '%"></i></div></div>';
   }
-  const badgeHtml = (b, on) => '<div class="badge ' + (on ? 'on' : '') + '" title="' + esc(b.desc) + '"><span>' + b.icon + '</span><b>' + esc(b.name) + '</b><small>' + esc(b.desc) + '</small></div>';
+  const badgeHtml = (b, on) => '<div class="badge ' + (on ? 'on' : '') + '" title="' + esc(b.desc) + '"><span>' + (BICON[b.id] || ICON.check) + '</span><b>' + esc(b.name) + '</b><small>' + esc(b.desc) + '</small></div>';
 
   // ------------------------------------------------------------ PROGRESS
   function viewProgress() {
@@ -489,7 +538,7 @@
       let sets = 0, ton = 0; s.exercises.forEach(e => e.sets.forEach(x => { sets++; ton += x.w * x.r; }));
       const n = st.prsBySession[s.id] || 0;
       return '<button class="li hist" data-act="sess" data-id="' + esc(s.id) + '"><span><b>' + esc(s.dayName) + '</b>' + (s.deload ? ' <span class="chip warn">Deload</span>' : '') + '<br><small class="muted">' + fmtDate(s.finishedAt) + '</small></span>' +
-        '<span class="num muted small">' + sets + ' sets · ' + (ton / 1000).toFixed(1) + 't' + (n ? ' · 🏆' + n : '') + '</span></button>';
+        '<span class="num muted small">' + sets + ' sets · ' + (ton / 1000).toFixed(1) + 't' + (n ? ' · ' + n + ' PR' : '') + '</span></button>';
     }).join('') + (hist.length > ui.histLimit ? '<button class="btn ghost" data-act="more-hist">Show more</button>' : '') + '</section>';
     return h;
   }
@@ -578,7 +627,7 @@
         '<div class="muted small num">' + (ws.rate ? sgn(ws.rate.kgPerWeek) + ' kg/week over ' + ws.rate.span + ' days' : 'Rate needs 4+ weigh-ins over 10+ days') +
         (ws.plan && ws.status !== 'ended' ? ' · target ' + num(ws.plan.lo) + '–' + num(ws.plan.hi) : '') + '</div>';
     } else h += '<p class="muted">Weigh in most mornings and the app will track your real trend, not the daily noise.</p>';
-    if (!summaryOnly) h += t ? '<div class="muted small wdone">Today: ' + kg(t.kg) + ' ✓</div>' : weighForm(false);
+    if (!summaryOnly) h += t ? '<div class="small wdone">' + ICON.check + 'Today: ' + kg(t.kg) + '</div>' : weighForm(false);
     return h + '</section>';
   }
 
@@ -816,7 +865,7 @@
       '<button class="btn ghost danger" data-act="wipe" data-confirm="Tap again: erase everything on this phone">Erase all data</button></section>';
     return h;
   }
-  const health = (label, ok, extra) => '<div class="li"><span>' + label + '</span><span>' + (extra || '') + '<b class="' + (ok ? 'ok' : ok === false ? 'bad' : 'muted') + '">' + (ok ? '✓' : ok === false ? '✕' : '…') + '</b></span></div>';
+  const health = (label, ok, extra) => '<div class="li"><span>' + label + '</span><span>' + (extra || '') + '<b class="' + (ok ? 'ok' : ok === false ? 'bad' : 'muted') + '">' + (ok ? '<span class="ic">' + ICON.check + '</span>' : ok === false ? '<span class="ic">' + ICON.x + '</span>' : '…') + '</b></span></div>';
 
   // ------------------------------------------------------------ sheets
   function sheetHtml() {
@@ -841,7 +890,7 @@
       (d.note ? '<span class="chip">' + esc(d.note) + '</span>' : '') +
       '<div class="mmap">' + muscleMap(d.pri, d.sec) + '<div class="mmap-key small"><span><i class="k1"></i>Primary: ' + d.pri.map(m => MUSCLES[m]).join(', ') + '</span>' +
       (d.sec.length ? '<span><i class="k2"></i>Secondary: ' + d.sec.map(m => MUSCLES[m]).join(', ') + '</span>' : '') + '</div></div>' +
-      '<a class="btn ghost" href="' + yt + '" target="_blank" rel="noopener">▶ Watch technique videos</a>' +
+      '<a class="btn ghost" href="' + yt + '" target="_blank" rel="noopener">Watch technique videos</a>' +
       '<h3>How to do it</h3><ol class="steps">' + d.steps.map(x => '<li>' + esc(x) + '</li>').join('') + '</ol>' +
       '<h3>Coaching cues</h3><ul class="cues">' + d.cues.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' +
       '<h3>Common mistakes</h3><ul class="cues bad">' + d.mistakes.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' +
@@ -932,7 +981,7 @@
     const s = state.sessions.find(x => x.id === id);
     if (!s) return '<p>Session not found.</p>';
     return '<div class="eyebrow">' + fmtDate(s.finishedAt) + '</div><h2>' + esc(s.dayName) + '</h2>' +
-      s.exercises.map(e => '<div class="li"><span>' + esc(exName(e.exId)) + '</span><span class="num small">' + e.sets.map(x => num(x.w) + '×' + x.r + (x.pr ? '🏆' : '')).join('  ') + '</span></div>').join('') +
+      s.exercises.map(e => '<div class="li"><span>' + esc(exName(e.exId)) + '</span><span class="num small">' + e.sets.map(x => num(x.w) + '×' + x.r + (x.pr ? ' PR' : '')).join('  ') + '</span></div>').join('') +
       '<button class="btn ghost danger" data-act="del-sess" data-id="' + esc(id) + '" data-confirm="Tap again to delete this session">Delete session</button>' +
       '<p class="muted small">A snapshot is taken before deleting, so you can restore it from More.</p>';
   }
