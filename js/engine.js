@@ -43,6 +43,7 @@
   //  add-reps    otherwise: same load, one more rep on the first set
   function suggestTarget(slot, last, stalls) {
     stalls = stalls || 0;
+    if (slot.band) return bandTarget(slot, last, stalls);
     const inc = slot.inc || 2.5;
     const s = last ? summarise(last.sets) : null;
     if (!s) {
@@ -93,6 +94,42 @@
       reason: 'Same load. Get ' + goal + ' on your first set and hold as close as you can after. Reps first, then weight.' };
   }
 
+  // Bands: the load is a level (1 = lightest band), so steps are one band at a time
+  // and there is no 10% deload. Same rule order as suggestTarget.
+  function bandTarget(slot, last, stalls) {
+    const s = last ? summarise(last.sets) : null;
+    if (!s) {
+      return { weight: null, reps: slot.low, action: 'calibrate',
+        reason: 'First time on this one. Pick the band you would stop at ' + slot.low + ' reps with about 2 left in the tank.' };
+    }
+    const lvl = Math.max(1, Math.round(s.weight) || 1);
+    const down = Math.max(1, lvl - 1);
+    if (last.low != null && last.high != null && (last.low !== slot.low || last.high !== slot.high)) {
+      return { weight: lvl, reps: slot.low, action: 'recalibrate',
+        reason: 'New rep range (' + slot.low + '–' + slot.high + '). Same band; aim for ' + slot.low + '.' };
+    }
+    const mid = (slot.low + slot.high) / 2;
+    if (s.best <= slot.low - 2) {
+      return { weight: down, reps: slot.low, action: 'deload',
+        reason: lvl > 1 ? 'Last time fell well short of ' + slot.low + ' reps. Drop back one band and rebuild.' : 'Last time fell well short of ' + slot.low + ' reps. Reset and aim for ' + slot.low + ' clean reps.' };
+    }
+    if (s.best >= slot.high && s.avg >= mid) {
+      return { weight: lvl + 1, reps: slot.low, action: 'load-up',
+        reason: 'Top set reached ' + slot.high + '. Move up one band (or stand further back on this one) and reset to ' + slot.low + ' reps.' };
+    }
+    if (stalls >= 3) {
+      return { weight: down, reps: slot.low, action: 'deload',
+        reason: 'Three sessions without beating your previous best. Drop back one band, build up again, and push the last reps closer to failure.' };
+    }
+    if (s.best < slot.low) {
+      return { weight: lvl, reps: slot.low, action: 'repeat',
+        reason: 'No set reached ' + slot.low + ' reps. Same band again: one session is not a trend.' };
+    }
+    const goal = Math.min(s.best + 1, slot.high);
+    return { weight: lvl, reps: goal, action: 'add-reps',
+      reason: 'Same band. Get ' + goal + ' on your first set and hold as close as you can after. Reps first, then a heavier band.' };
+  }
+
   function isStall(prev, now) {
     const p = summarise(prev), n = summarise(now);
     if (!p || !n) return false;
@@ -117,7 +154,7 @@
       if (!exs.length) return;
       const sets = [].concat(...exs.map(e => validSets(e.sets)));
       if (!sets.length) return;
-      out.push({ sets, low: exs[0].low, high: exs[0].high, inc: exs[0].inc, deload: !!sess.deload, at: sess.finishedAt, sessionId: sess.id });
+      out.push({ sets, low: exs[0].low, high: exs[0].high, inc: exs[0].inc, band: !!exs[0].band, deload: !!sess.deload, at: sess.finishedAt, sessionId: sess.id });
     });
     return out;
   }
@@ -125,7 +162,7 @@
   function stallsFrom(exps) {
     let stalls = 0;
     for (let i = 1; i < exps.length; i++) {
-      const slot = { low: exps[i].low, high: exps[i].high, inc: exps[i].inc || 2.5 };
+      const slot = { low: exps[i].low, high: exps[i].high, inc: exps[i].inc || 2.5, band: exps[i].band };
       const act = suggestTarget(slot, exps[i - 1], stalls).action;
       stalls = nextStallCount(act, isStall(exps[i - 1].sets, exps[i].sets), stalls);
     }
@@ -233,7 +270,7 @@
 
   function tonnage(sessions) {
     let t = 0;
-    finished(sessions).forEach(s => (s.exercises || []).forEach(e => validSets(e.sets).forEach(x => { t += x.w * x.r; })));
+    finished(sessions).forEach(s => (s.exercises || []).forEach(e => { if (!e.band) validSets(e.sets).forEach(x => { t += x.w * x.r; }); }));
     return Math.round(t);
   }
 
@@ -249,7 +286,7 @@
       });
       return { at: x.at, e1rm: round2(best.v), w: best.w, r: best.r, deload: x.deload };
     });
-    const metric = pts.some(p => p.e1rm > 0) ? 'e1rm' : 'reps';
+    const metric = d.band ? 'band' : pts.some(p => p.e1rm > 0) ? 'e1rm' : 'reps';
     return { metric, points: pts };
   }
 
@@ -300,7 +337,7 @@
       if (sessions.filter(s => s.runId === r.id).length >= p.weeks * p.days.length) runsComplete++;
     });
     let sets = 0, maxE1rm = 0;
-    sessions.forEach(s => (s.exercises || []).forEach(e => validSets(e.sets).forEach(x => { sets++; maxE1rm = Math.max(maxE1rm, e1rm(x.w, x.r)); })));
+    sessions.forEach(s => (s.exercises || []).forEach(e => validSets(e.sets).forEach(x => { sets++; if (!e.band) maxE1rm = Math.max(maxE1rm, e1rm(x.w, x.r)); })));
     const prsBySession = {};
     prs.forEach(p => { prsBySession[p.sessionId] = (prsBySession[p.sessionId] || 0) + 1; });
     const xp = sessions.length * 50 + sets * 10 + prs.length * 25 + runsComplete * 150;

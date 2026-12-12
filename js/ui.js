@@ -2,15 +2,15 @@
 (function () {
   'use strict';
   const E = window.Engine, Store = window.Store, EX = window.EX, EXERCISES = window.EXERCISES;
-  const MUSCLES = window.MUSCLES, PATTERNS = window.PATTERNS, BUILTIN = window.PROGRAMS;
-  const VERSION = window.APP_VERSION || '3.2.1';
+  const MUSCLES = window.MUSCLES, PATTERNS = window.PATTERNS, BUILTIN = window.PROGRAMS, QUICK = window.QUICK_TEMPLATES || [];
+  const VERSION = window.APP_VERSION || '3.3.0';
   const app = document.getElementById('app');
   Store.setValidator(E.validateState);
 
   let state = null, loaded = false;
   const ui = { view: 'home', sheet: null, summary: null, chartEx: null, builder: null, editing: null, editVals: null,
-    homeDay: null, programId: null, undo: null, pickQuery: '', pickMuscle: null, snaps: null, histLimit: 15,
-    wDraft: null, goalDraft: null, wHist: 14 };
+    homeDay: null, programId: null, undo: null, pickQuery: '', pickMuscle: null, pickEquip: 'all', snaps: null, histLimit: 15,
+    wDraft: null, goalDraft: null, wHist: 14, quickName: '' };
 
   // ------------------------------------------------------------ helpers
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -24,6 +24,11 @@
   const fmtRest = s => (s >= 60 ? (s % 60 ? mmss(s) : s / 60 + ' min') : s + ' s');
   const exName = id => (EX[id] ? EX[id].name : id);
   const unitOf = d => (d && d.timed ? 'sec' : 'reps');
+  // Band lifts log a band level (1 = lightest), everything else kg.
+  const loadTxt = (d, w) => (d && d.band ? (w == null || w === '' ? '—' : 'Band ' + num(w)) : kg(w));
+  // Doable with a pull-up bar, floor, chair and bands. Some bodyweight lifts need gym kit.
+  const NEEDS_GYM = ['back_extension_45', 'dip', 'ab_wheel'];
+  const isHome = d => d.equip === 'band' || (d.equip === 'bodyweight' && NEEDS_GYM.indexOf(d.id) === -1);
 
   function defaultState() {
     return { schema: 3, createdAt: Date.now(), customPrograms: [], runs: [], activeRunId: null, sessions: [], active: null,
@@ -176,13 +181,14 @@
       '<div class="daychips">' + prog.days.map((d, i) => '<button class="daychip ' + (i === di ? 'on' : '') + '" data-act="home-day" data-i="' + i + '">' + esc(d.id) + '</button>').join('') + '</div></div>' +
       '<h2>' + esc(day.name) + '</h2><div class="muted">' + esc(day.focus || '') + (pr.deload ? ' · deload: fewer sets' : '') + '</div>' +
       '<ul class="preview">' + day.slots.map(s => {
-        const t = E.targetFor(state.sessions, s.exId, { low: s.low, high: s.high, inc: s.inc || (EX[s.exId] || {}).inc });
+        const t = E.targetFor(state.sessions, s.exId, { low: s.low, high: s.high, inc: s.inc || (EX[s.exId] || {}).inc, band: (EX[s.exId] || {}).band });
         const sets = pr.deload ? deloadSets(s.sets) : s.sets;
         return '<li><span>' + esc(exName(s.exId)) + '</span><span class="num muted">' + sets + '×' + s.low + '–' + s.high +
-          (t.weight != null ? ' · <b class="' + (t.action === 'load-up' ? 'up' : t.action === 'deload' ? 'dn' : '') + '">' + kg(t.weight) + '</b>' : '') + '</span></li>';
+          (t.weight != null ? ' · <b class="' + (t.action === 'load-up' ? 'up' : t.action === 'deload' ? 'dn' : '') + '">' + loadTxt(EX[s.exId], t.weight) + '</b>' : '') + '</span></li>';
       }).join('') + '</ul>' +
       (state.active ? '<button class="btn big" data-act="resume">Resume workout</button>'
         : '<button class="btn big" data-act="start-session" data-i="' + di + '">Start ' + esc(day.id) + ' · ' + esc(day.name) + '</button>') + '</section>';
+    if (!state.active) h += quickCard();
 
     h += weightCard();
     const ins = E.insights({ sessions: f, EX, now, progress: pr, run, consistency: cons, weight: wStatus() });
@@ -199,6 +205,7 @@
   function chooseProgram() {
     let h = '<section class="card"><div class="eyebrow">Get started</div><h2>Choose a program</h2>' +
       '<p class="muted">Each program runs for six weeks, with a deload in the final week, then you rotate. Your lift history carries across programs.</p></section>';
+    if (!state.active) h += quickCard();
     allPrograms().forEach(p => { h += programCard(p); });
     h += '<section class="card"><div class="eyebrow">Coming from the old app?</div><p class="muted">Restore your backup file and your sessions will be added to Block II.</p>' +
       '<label class="btn ghost file">Restore from backup<input type="file" accept=".json,application/json" data-act-change="import"></label></section>';
@@ -213,6 +220,47 @@
       '<div class="muted num small">' + p.weeks + ' weeks · ' + p.days.length + ' days/week · ' + p.days.reduce((t, d) => t + d.slots.length, 0) + ' exercises</div></button>' +
       (active ? '' : '<button class="btn" data-act="start-run" data-id="' + p.id + '"' + (run ? ' data-confirm="Tap again to switch programs"' : '') + '>Start this program</button>') + '</section>';
   }
+  // ------------------------------------------------------------ QUICK (one-off) workouts
+  function quickCard() {
+    return '<section class="card quick"><div><div class="eyebrow">Not at the gym?</div><b>Quick workout</b>' +
+      '<p class="muted small">Start blank and add exercises as you go, or use a home template. Your program stays where it is.</p></div>' +
+      '<button class="btn" data-act="quick-open">' + ICON.plus + ' Quick</button></section>';
+  }
+  function recentQuick() {
+    const seen = {}, out = [];
+    E.finished(state.sessions).filter(x => x.quick).reverse().forEach(x => {
+      const k = x.dayName + '|' + x.exercises.map(e => e.exId).join(',');
+      if (!seen[k] && out.length < 3) { seen[k] = 1; out.push(x); }
+    });
+    return out;
+  }
+  function quickSheet() {
+    const rec = recentQuick();
+    return '<div class="eyebrow">One-off workout</div><h2>Quick workout</h2>' +
+      '<p class="muted small">Sets you log count toward your history, charts and coaching. Your program week and next day don\'t change.</p>' +
+      '<label class="field"><span class="small muted">Name (optional)</span><input id="quick-name" type="text" maxlength="40" placeholder="Home workout" value="' + esc(ui.quickName) + '" autocomplete="off"></label>' +
+      '<button class="btn big" data-act="quick-start" data-t="">Start blank</button>' +
+      '<div class="eyebrow pad">Templates</div>' +
+      QUICK.map(t => '<button class="li pick" data-act="quick-start" data-t="' + t.id + '"><span><b>' + esc(t.name) + '</b><br><small class="muted">' + esc(t.desc) + '</small></span><span class="num muted small">' + t.slots.length + ' ex</span></button>').join('') +
+      (rec.length ? '<div class="eyebrow pad">Do one again</div>' + rec.map(x => '<button class="li pick" data-act="quick-start" data-s="' + esc(x.id) + '"><span><b>' + esc(x.dayName) + '</b><br><small class="muted">' + fmtDate(x.finishedAt) + ' · ' + x.exercises.map(e => esc(exName(e.exId))).slice(0, 3).join(', ') + (x.exercises.length > 3 ? '…' : '') + '</small></span><span class="num muted small">' + x.exercises.length + ' ex</span></button>').join('') : '');
+  }
+  function startQuick(templateId, fromSessionId) {
+    if (state.active) return setView('workout');
+    const inp = document.getElementById('quick-name');
+    const typed = ((inp && inp.value) || ui.quickName || '').trim().slice(0, 40);
+    let slots = [], name = typed;
+    const t = QUICK.find(x => x.id === templateId);
+    const past = fromSessionId && state.sessions.find(x => x.id === fromSessionId);
+    if (t) { slots = t.slots; name = name || t.name; }
+    else if (past) { slots = past.exercises.map(e => ({ exId: e.exId, sets: e.planned || e.sets.length, low: e.low, high: e.high, rest: e.rest })); name = name || past.dayName; }
+    name = name || 'Quick workout';
+    state.active = { id: uid(), programId: null, runId: null, dayId: 'quick', dayName: name, quick: true, startedAt: Date.now(),
+      deload: false, week: null, cursor: 0, draft: {}, rest: null, exercises: slots.filter(x => EX[x.exId]).map(x => makeEx(x, false, true)) };
+    ui.quickName = ''; ui.pickEquip = 'home';
+    save(); setView('workout');
+    if (!slots.length) { ui.sheet = { type: 'pick', mode: 'add' }; ui.pickQuery = ''; ui.pickMuscle = null; render(); }
+  }
+
   function insightHtml(i) {
     return '<div class="insight ' + i.tone + '"><b>' + esc(i.title) + '</b><p>' + esc(i.body) + '</p></div>';
   }
@@ -227,13 +275,17 @@
   }
 
   // ------------------------------------------------------------ WORKOUT
-  function makeEx(slot, deload) {
+  function makeEx(slot, deload, quick) {
     const d = EX[slot.exId];
     const inc = slot.inc || d.inc;
     const sets = deload ? deloadSets(slot.sets) : slot.sets;
-    const t = E.targetFor(state.sessions, slot.exId, { low: slot.low, high: slot.high, inc });
+    const t = E.targetFor(state.sessions, slot.exId, { low: slot.low, high: slot.high, inc, band: d.band });
     if (deload) t.reason = 'Deload week: same load, fewer sets. ' + (t.action === 'calibrate' ? t.reason : '');
-    return { uid: uid(), exId: slot.exId, low: slot.low, high: slot.high, rest: slot.rest || d.rest, inc, planned: sets, sets: [], target: t, ss: !!slot.ss };
+    if ((quick || (state.active && state.active.quick)) && d.added) {
+      if (t.action === 'calibrate') { t.weight = 0; t.reason = 'First time on this one. Bodyweight is fine (0 kg added). Stop each set with about 1–2 reps left.'; }
+      else if (t.action === 'load-up') t.reason += ' No weights here? Wear a loaded backpack, slow the lowering to 3–4 seconds, or move to a harder variation.';
+    }
+    return { uid: uid(), exId: slot.exId, low: slot.low, high: slot.high, rest: slot.rest || d.rest, inc, planned: sets, sets: [], target: t, ss: !!slot.ss, band: !!d.band };
   }
   function startSession(dayIdx) {
     if (state.active) return setView('workout');
@@ -269,7 +321,9 @@
       '<div class="muted small num">Exercise ' + (a.exercises.length ? a.cursor + 1 : 0) + ' of ' + a.exercises.length + ' · ' + done + '/' + total + ' sets</div></div>';
 
     if (!cur) {
-      h += '<section class="card center"><p class="muted">No exercises left in this workout.</p><button class="btn" data-act="pick" data-mode="add">Add an exercise</button></section>';
+      h += a.quick && !a.exercises.length
+        ? '<section class="card center"><h2>Blank workout</h2><p class="muted">Add your first exercise. Keep adding as you go, then tap Finish.</p><button class="btn big" data-act="pick" data-mode="add">' + ICON.plus + ' Add exercise</button></section>'
+        : '<section class="card center"><p class="muted">No exercises left in this workout.</p><button class="btn" data-act="pick" data-mode="add">Add an exercise</button></section>';
     } else {
       h += exerciseCard(a, cur);
     }
@@ -308,19 +362,19 @@
       '<div class="row-between"><div><span class="tag ' + tag[0] + '">' + tag[1] + '</span>' + (cur.ss ? '<span class="tag ss">Superset</span>' : '') + '</div>' +
       '<button class="link" data-act="info" data-ex="' + cur.exId + '">' + ICON.info + ' Form tips</button></div>' +
       '<h1 class="exname">' + esc(d.name) + '</h1>' +
-      '<div class="muted num">' + cur.planned + ' × ' + cur.low + '–' + cur.high + ' ' + unit + (d.side ? ' per side' : '') + ' · rest ' + fmtRest(cur.rest) + (d.added ? ' · log added kg' : '') + '</div>';
+      '<div class="muted num">' + cur.planned + ' × ' + cur.low + '–' + cur.high + ' ' + unit + (d.side ? ' per side' : '') + ' · rest ' + fmtRest(cur.rest) + (d.added ? ' · log added kg' : d.band ? ' · log band level' : '') + '</div>';
 
-    h += '<div class="coach ' + (t.action || '') + '"><div class="coach-t"><b class="num">' + (t.weight == null ? 'Pick a load' : kg(t.weight)) + '</b><span class="num">× ' + t.reps + ' ' + unit + '</span></div>' +
+    h += '<div class="coach ' + (t.action || '') + '"><div class="coach-t"><b class="num">' + (t.weight == null ? (d.band ? 'Pick a band' : 'Pick a load') : loadTxt(d, t.weight)) + '</b><span class="num">× ' + t.reps + ' ' + unit + '</span></div>' +
       barbellHtml(cur.exId, t.weight) +
       '<div class="coach-why">' + esc(t.reason || '') + '</div>' +
-      (t.last ? '<div class="coach-last num">Last ' + fmtShort(t.last.at) + ': ' + t.last.sets.map(s => num(s.w) + '×' + s.r).join(' · ') + '</div>' : '') + '</div>';
+      (t.last ? '<div class="coach-last num">Last ' + fmtShort(t.last.at) + ': ' + t.last.sets.map(s => (d.band ? 'B' : '') + num(s.w) + '×' + s.r).join(' · ') + '</div>' : '') + '</div>';
 
     const allDone = cur.sets.length >= cur.planned;
     if (ui.editing != null || !allDone) {
       const v = editorVals(a, cur);
       const label = ui.editing != null ? 'Edit set ' + (ui.editing + 1) : 'Set ' + (cur.sets.length + 1);
       h += '<div class="editor"><div class="eyebrow">' + label + '</div><div class="steppers">' +
-        stepper('w', d.added ? 'Added kg' : 'Weight kg', v.w, 'decimal') + stepper('r', unit === 'sec' ? 'Seconds' : 'Reps', v.r, 'numeric') + '</div>' +
+        stepper('w', d.band ? 'Band level' : d.added ? 'Added kg' : 'Weight kg', v.w, d.band ? 'numeric' : 'decimal') + stepper('r', unit === 'sec' ? 'Seconds' : 'Reps', v.r, 'numeric') + '</div>' +
         '<div class="rir"><span>Reps left in tank</span>' + [0, 1, 2, 3].map(x => '<button class="rir-b ' + (v.rir === x ? 'on' : '') + '" data-act="rir" data-v="' + x + '">' + (x === 3 ? '3+' : x) + '</button>').join('') + '</div>' +
         '<button class="btn big" data-act="log">' + (ui.editing != null ? 'Save set ' + (ui.editing + 1) : 'Log set ' + (cur.sets.length + 1)) + '</button>' +
         (ui.editing != null ? '<button class="btn ghost" data-act="cancel-edit">Cancel edit</button>' : '') + '</div>';
@@ -334,7 +388,7 @@
       const s = cur.sets[i];
       if (s) {
         h += '<div class="set logged ' + (ui.editing === i ? 'editing' : '') + '"><button class="set-hit" data-act="edit-set" data-i="' + i + '">' +
-          '<span class="set-no">' + (i + 1) + '</span><span class="num set-val">' + kg(s.w) + ' × ' + s.r + '</span>' +
+          '<span class="set-no">' + (i + 1) + '</span><span class="num set-val">' + loadTxt(d, s.w) + ' × ' + s.r + '</span>' +
           (typeof s.rir === 'number' ? '<span class="rirtag">' + (s.rir >= 3 ? '3+' : s.rir) + ' RIR</span>' : '') +
           (s.pr ? '<span class="prtag">PR</span>' : '') + '<span class="set-ok">✓</span></button>' +
           '<button class="set-x" data-act="del-set" data-i="' + i + '" aria-label="Remove set ' + (i + 1) + '">' + ICON.x + '</button></div>';
@@ -395,7 +449,8 @@
     let w = wRaw === '' ? (d.added ? 0 : NaN) : parseFloat(wRaw);
     const r = parseInt(String(v.r).trim(), 10);
     if (!(r > 0) || r > 999) return toast('Enter your ' + unitOf(d));
-    if (isNaN(w) || w < 0 || w > 1000) return toast(d.added ? 'Enter added weight (0 is fine)' : 'Enter the weight');
+    if (d.band) { if (!(w >= 1 && w <= 20 && Math.round(w) === w)) return toast('Enter the band level: 1 is your lightest'); }
+    else if (isNaN(w) || w < 0 || w > 1000) return toast(d.added ? 'Enter added weight (0 is fine)' : 'Enter the weight');
     w = E.round2(w);
     const set = { w, r, rir: typeof v.rir === 'number' ? v.rir : null, at: Date.now() };
     // PR check against all history plus other sets this session
@@ -416,7 +471,7 @@
         if (ni > -1) { a.cursor = ni; startRest(cur.rest, 'Rest, then ' + exName(a.exercises[ni].exId)); }
         else a.rest = null;
       }
-      if (set.pr) toast('🏆 New PR: ' + kg(w) + ' × ' + r + ' (est. 1RM ' + kg(Math.round(E.e1rm(w, r))) + ')');
+      if (set.pr) toast('🏆 New PR: ' + loadTxt(d, w) + ' × ' + r + (d.band || !(w > 0) ? '' : ' (est. 1RM ' + kg(Math.round(E.e1rm(w, r))) + ')'));
     }
     save(); render();
   }
@@ -430,13 +485,19 @@
     const before = E.stats(state, allPrograms(), now);
     const sess = { id: a.id, programId: a.programId, runId: a.runId, dayId: a.dayId, dayName: a.dayName, startedAt: a.startedAt,
       finishedAt: now, deload: !!a.deload, week: a.week,
-      exercises: logged.map(e => ({ uid: e.uid, exId: e.exId, low: e.low, high: e.high, rest: e.rest, inc: e.inc, planned: e.planned, sets: e.sets })) };
+      exercises: logged.map(e => {
+        const o = { uid: e.uid, exId: e.exId, low: e.low, high: e.high, rest: e.rest, inc: e.inc, planned: e.planned, sets: e.sets };
+        if (e.band || (EX[e.exId] && EX[e.exId].band)) o.band = true;
+        return o;
+      }) };
+    if (a.quick) sess.quick = true;
     state.sessions.push(sess);
     state.active = null;
     const after = E.stats(state, allPrograms(), now);
     const had = E.earnedBadges(before);
-    let sets = 0, ton = 0;
-    sess.exercises.forEach(e => e.sets.forEach(s => { sets++; ton += s.w * s.r; }));
+    let sets = 0;
+    const ton = E.tonnage([sess]);
+    sess.exercises.forEach(e => { sets += e.sets.length; });
     ui.summary = { id: sess.id, dayName: sess.dayName, sets, tonnage: Math.round(ton), mins: Math.round((now - sess.startedAt) / 60000),
       prs: E.prList(state.sessions).filter(p => p.sessionId === sess.id), xp: after.xp - before.xp, lvlBefore: before.lvl, lvl: after.lvl,
       badges: E.BADGES.filter(b => E.earnedBadges(after).indexOf(b.id) > -1 && had.indexOf(b.id) === -1) };
@@ -454,7 +515,7 @@
       (up ? '<div class="levelup">Level up! Level ' + L.level + ': ' + esc(L.title) + '</div>' : '') +
       xpBar(L) + '</section>' +
       '<section class="stats4 card">' + stat(s.sets, 'Sets') + stat((s.tonnage / 1000).toFixed(1) + 't', 'Volume') + stat(s.mins + 'm', 'Duration') + stat(s.prs.length, 'PRs', s.prs.length ? 'go' : '') + '</section>' +
-      (s.prs.length ? '<section class="card"><div class="eyebrow">Personal records</div>' + s.prs.map(p => '<div class="li"><span>🏆 ' + esc(exName(p.exId)) + '</span><span class="num">' + kg(p.w) + ' × ' + p.r + '</span></div>').join('') + '</section>' : '') +
+      (s.prs.length ? '<section class="card"><div class="eyebrow">Personal records</div>' + s.prs.map(p => '<div class="li"><span>🏆 ' + esc(exName(p.exId)) + '</span><span class="num">' + loadTxt(EX[p.exId], p.w) + ' × ' + p.r + '</span></div>').join('') + '</section>' : '') +
       (s.badges.length ? '<section class="card"><div class="eyebrow">Badges unlocked</div><div class="badges">' + s.badges.map(b => badgeHtml(b, true)).join('') + '</div></section>' : '') +
       backupNudge() +
       '<button class="btn big" data-act="nav" data-v="home">Done</button></main>';
@@ -487,16 +548,16 @@
     const lifts = Object.keys(counts).filter(id => EX[id]).sort((a, b) => counts[b] - counts[a] || exName(a).localeCompare(exName(b)));
     if (!ui.chartEx || !counts[ui.chartEx]) ui.chartEx = lifts.find(id => EX[id].kind === 'c') || lifts[0];
     const ser = E.liftSeries(f, ui.chartEx, EX, state.settings.bodyweight);
-    const pts = ser.points.map(p => ({ x: p.at, y: ser.metric === 'e1rm' ? p.e1rm : p.r, deload: p.deload, lbl: num(p.w) + '×' + p.r }));
+    const pts = ser.points.map(p => ({ x: p.at, y: ser.metric === 'e1rm' || ser.metric === 'band' ? p.e1rm : p.r, deload: p.deload, lbl: (ser.metric === 'band' ? 'B' : '') + num(p.w) + '×' + p.r }));
     const first = pts[0], last = pts[pts.length - 1];
     const best = pts.reduce((m, p) => (p.y > m ? p.y : m), 0);
     const ch = first && first.y > 0 ? Math.round((last.y / first.y - 1) * 100) : 0;
     h += '<section class="card"><div class="eyebrow">Lift progress</div>' +
       '<select class="sel" data-act-change="chart-ex" aria-label="Choose lift">' + lifts.map(id => '<option value="' + id + '"' + (id === ui.chartEx ? ' selected' : '') + '>' + esc(exName(id)) + ' (' + counts[id] + ')</option>').join('') + '</select>' +
-      '<div class="stats3">' + stat(num(last.y) + (ser.metric === 'e1rm' ? '' : ''), ser.metric === 'e1rm' ? 'Est. 1RM kg' : 'Best reps') + stat(num(best), 'All-time best') +
+      '<div class="stats3">' + stat(num(last.y) + (ser.metric === 'e1rm' ? '' : ''), ser.metric === 'e1rm' ? 'Est. 1RM kg' : ser.metric === 'band' ? 'Band score' : 'Best reps') + stat(num(best), 'All-time best') +
       stat((ch >= 0 ? '+' : '') + ch + '%', 'Since first', ch > 0 ? 'go' : ch < 0 ? 'warn' : '') + '</div>' +
       lineChart(pts, ser.metric === 'e1rm' ? 'kg' : '') +
-      '<div class="muted small">' + (ser.metric === 'e1rm' ? 'Estimated 1RM (Epley) from your best set each session. It tracks strength even when weight and reps both change.' : 'Bodyweight lift: add your bodyweight under More to chart estimated strength.') + ' Hollow points are deload sessions.</div></section>';
+      '<div class="muted small">' + (ser.metric === 'e1rm' ? 'Estimated 1RM (Epley) from your best set each session. It tracks strength even when weight and reps both change.' : ser.metric === 'band' ? 'Band score combines band level and reps from your best set each session. Band tension varies with stretch and brand, so compare it only within this exercise.' : 'Bodyweight lift: add your bodyweight under More to chart estimated strength.') + ' Hollow points are deload sessions.</div></section>';
 
     // weekly volume
     const ws = E.weeklySets(f, EX, now, 14);
@@ -516,9 +577,9 @@
     // history
     const hist = f.slice().reverse();
     h += '<section class="card"><div class="eyebrow">History</div>' + hist.slice(0, ui.histLimit).map(s => {
-      let sets = 0, ton = 0; s.exercises.forEach(e => e.sets.forEach(x => { sets++; ton += x.w * x.r; }));
+      let sets = 0; const ton = E.tonnage([s]); s.exercises.forEach(e => { sets += e.sets.length; });
       const n = st.prsBySession[s.id] || 0;
-      return '<button class="li hist" data-act="sess" data-id="' + esc(s.id) + '"><span><b>' + esc(s.dayName) + '</b>' + (s.deload ? ' <span class="chip warn">Deload</span>' : '') + '<br><small class="muted">' + fmtDate(s.finishedAt) + '</small></span>' +
+      return '<button class="li hist" data-act="sess" data-id="' + esc(s.id) + '"><span><b>' + esc(s.dayName) + '</b>' + (s.deload ? ' <span class="chip warn">Deload</span>' : '') + (s.quick ? ' <span class="chip">Quick</span>' : '') + '<br><small class="muted">' + fmtDate(s.finishedAt) + '</small></span>' +
         '<span class="num muted small">' + sets + ' sets · ' + (ton / 1000).toFixed(1) + 't' + (n ? ' · 🏆' + n : '') + '</span></button>';
     }).join('') + (hist.length > ui.histLimit ? '<button class="btn ghost" data-act="more-hist">Show more</button>' : '') + '</section>';
     return h;
@@ -856,6 +917,7 @@
     if (s.type === 'info') body = infoSheet(s.exId);
     else if (s.type === 'pick') body = pickSheet();
     else if (s.type === 'sess') body = sessSheet(s.id);
+    else if (s.type === 'quick') body = quickSheet();
     return '<div class="sheet-wrap"><div class="sheet-bg" data-act="close-sheet"></div><div class="sheet" role="dialog" aria-modal="true">' +
       '<button class="icon-btn sheet-x" data-act="close-sheet" aria-label="Close">' + ICON.x + '</button>' + body + '</div></div>';
   }
@@ -876,8 +938,8 @@
       '<h3>Coaching cues</h3><ul class="cues">' + d.cues.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' +
       '<h3>Common mistakes</h3><ul class="cues bad">' + d.mistakes.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' +
       '<h3>Your history</h3>' + (exps.length
-        ? '<div class="li"><span>Sessions</span><b class="num">' + exps.length + '</b></div>' + (best ? '<div class="li"><span>Best est. 1RM</span><b class="num">' + kg(Math.round(best)) + '</b></div>' : '') +
-          '<div class="li"><span>Last (' + fmtShort(exps[exps.length - 1].at) + ')</span><b class="num">' + exps[exps.length - 1].sets.map(s => num(s.w) + '×' + s.r).join(' · ') + '</b></div>'
+        ? '<div class="li"><span>Sessions</span><b class="num">' + exps.length + '</b></div>' + (best && !d.band ? '<div class="li"><span>Best est. 1RM</span><b class="num">' + kg(Math.round(best)) + '</b></div>' : '') +
+          '<div class="li"><span>Last (' + fmtShort(exps[exps.length - 1].at) + ')</span><b class="num">' + exps[exps.length - 1].sets.map(s => (d.band ? 'B' : '') + num(s.w) + '×' + s.r).join(' · ') + '</b></div>'
         : '<p class="muted">Not logged yet.</p>');
   }
 
@@ -917,10 +979,13 @@
     const s = ui.sheet;
     const q = ui.pickQuery.trim().toLowerCase();
     const chips = '<div class="chips">' + ['all'].concat(Object.keys(MUSCLES)).map(m => '<button class="chipb ' + ((ui.pickMuscle || 'all') === m ? 'on' : '') + '" data-act="pick-m" data-m="' + m + '">' + (m === 'all' ? 'All' : MUSCLES[m]) + '</button>').join('') + '</div>';
-    const match = d => (!q || d.name.toLowerCase().indexOf(q) > -1 || d.pri.concat(d.sec).some(m => MUSCLES[m].toLowerCase().indexOf(q) > -1) || (PATTERNS[d.pattern] || '').toLowerCase().indexOf(q) > -1) &&
-      (!ui.pickMuscle || ui.pickMuscle === 'all' || d.pri.indexOf(ui.pickMuscle) > -1);
-    const row = d => '<button class="li pick" data-act="pick-ex" data-ex="' + d.id + '"><span><b>' + esc(d.name) + '</b><br><small class="muted">' + d.pri.map(m => MUSCLES[m]).join(', ') + ' · ' + esc(d.equip) + '</small></span><span class="num muted small">' + d.low + '–' + d.high + '</span></button>';
-    let html = chips;
+    const eq = ui.pickEquip || 'all';
+    const equipChips = '<div class="chips">' + [['all', 'Any kit'], ['home', 'Home'], ['band', 'Bands'], ['bodyweight', 'Bodyweight']].map(e => '<button class="chipb ' + (eq === e[0] ? 'on' : '') + '" data-act="pick-eq" data-e="' + e[0] + '">' + e[1] + '</button>').join('') + '</div>';
+    const eqOk = d => eq === 'all' || (eq === 'home' ? isHome(d) : d.equip === eq);
+    const match = d => (!q || d.name.toLowerCase().indexOf(q) > -1 || d.pri.concat(d.sec).some(m => MUSCLES[m].toLowerCase().indexOf(q) > -1) || (PATTERNS[d.pattern] || '').toLowerCase().indexOf(q) > -1 || d.equip.indexOf(q) > -1) &&
+      (!ui.pickMuscle || ui.pickMuscle === 'all' || d.pri.indexOf(ui.pickMuscle) > -1) && eqOk(d);
+    const row = d => '<button class="li pick" data-act="pick-ex" data-ex="' + d.id + '"><span><b>' + esc(d.name) + '</b><br><small class="muted">' + d.pri.map(m => MUSCLES[m]).join(', ') + ' · ' + esc(d.equip === 'band' ? 'bands' : d.equip) + '</small></span><span class="num muted small">' + d.low + '–' + d.high + '</span></button>';
+    let html = equipChips + chips;
     if (s.mode === 'swap' && state.active && state.active.exercises[state.active.cursor]) {
       const curId = state.active.exercises[state.active.cursor].exId, pat = EX[curId].pattern;
       const sim = EXERCISES.filter(d => d.pattern === pat && d.id !== curId && match(d));
@@ -962,7 +1027,7 @@
     const s = state.sessions.find(x => x.id === id);
     if (!s) return '<p>Session not found.</p>';
     return '<div class="eyebrow">' + fmtDate(s.finishedAt) + '</div><h2>' + esc(s.dayName) + '</h2>' +
-      s.exercises.map(e => '<div class="li"><span>' + esc(exName(e.exId)) + '</span><span class="num small">' + e.sets.map(x => num(x.w) + '×' + x.r + (x.pr ? '🏆' : '')).join('  ') + '</span></div>').join('') +
+      s.exercises.map(e => '<div class="li"><span>' + esc(exName(e.exId)) + '</span><span class="num small">' + e.sets.map(x => ((EX[e.exId] || {}).band ? 'B' : '') + num(x.w) + '×' + x.r + (x.pr ? '🏆' : '')).join('  ') + '</span></div>').join('') +
       '<button class="btn ghost danger" data-act="del-sess" data-id="' + esc(id) + '" data-confirm="Tap again to delete this session">Delete session</button>' +
       '<p class="muted small">A snapshot is taken before deleting, so you can restore it from More.</p>';
   }
@@ -1059,7 +1124,10 @@
         return render();
       }
       case 'b-save': return saveBuilder();
-      case 'pick': ui.sheet = { type: 'pick', mode: ds.mode, day: +ds.d || 0 }; ui.pickQuery = ''; ui.pickMuscle = null; return render();
+      case 'pick': ui.sheet = { type: 'pick', mode: ds.mode, day: +ds.d || 0 }; ui.pickQuery = ''; ui.pickMuscle = null; ui.pickEquip = state.active && state.active.quick && ds.mode !== 'builder' ? (ui.pickEquip || 'home') : 'all'; return render();
+      case 'pick-eq': ui.pickEquip = ds.e; { const b = document.getElementById('pick-body'); if (b) b.innerHTML = pickBody(); } return;
+      case 'quick-open': ui.sheet = { type: 'quick' }; return render();
+      case 'quick-start': return startQuick(ds.t || null, ds.s || null);
       case 'pick-m': ui.pickMuscle = ds.m; { const b = document.getElementById('pick-body'); if (b) b.innerHTML = pickBody(); } return;
       case 'pick-ex': return onPick(ds.ex);
       case 'info': ui.sheet = { type: 'info', exId: ds.ex }; return render();
@@ -1079,7 +1147,7 @@
       case 'step': {
         if (!cur) return;
         const v = editorVals(a, cur), f = ds.f, dir = +ds.d;
-        if (f === 'w') { let x = parseFloat(String(v.w).replace(',', '.')); if (isNaN(x)) x = (cur.target && cur.target.weight) || 0; v.w = num(Math.max(0, x + dir * cur.inc)); }
+        if (f === 'w') { let x = parseFloat(String(v.w).replace(',', '.')); if (isNaN(x)) x = (cur.target && cur.target.weight) || 0; v.w = num(Math.max(EX[cur.exId].band ? 1 : 0, x + dir * cur.inc)); }
         else { let x = parseInt(v.r, 10); if (isNaN(x)) x = cur.low; v.r = String(Math.max(1, x + dir)); }
         const inp = document.getElementById('in-' + f); if (inp) inp.value = v[f];
         return saveSoon();

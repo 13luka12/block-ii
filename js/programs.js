@@ -64,6 +64,38 @@
     }
   ];
 
+  // One-off workout starting points. Nothing here touches program progress.
+  var QUICK = [
+    {
+      id: 'q-home-bands', name: 'Home: bar + bands',
+      desc: 'Full body with a pull-up bar, push-ups and resistance bands. About 45 minutes.',
+      slots: [
+        s('pull_up', 3, 6, 10, 120),
+        s('push_up', 3, 8, 20, 90),
+        s('bw_bulgarian', 3, 10, 20, 75),
+        s('band_row', 3, 12, 20, 75),
+        s('band_lateral_raise', 2, 15, 25, 60),
+        s('band_curl', 2, 12, 20, 60, { ss: true }),
+        s('band_pushdown', 2, 12, 20, 60, { ss: true }),
+        s('hanging_leg_raise', 2, 8, 15, 60)
+      ]
+    },
+    {
+      id: 'q-bodyweight', name: 'Bodyweight only',
+      desc: 'Pull-up bar and floor, no bands. About 40 minutes.',
+      slots: [
+        s('pull_up', 3, 6, 10, 120),
+        s('decline_push_up', 3, 8, 20, 90),
+        s('bw_bulgarian', 3, 10, 20, 75),
+        s('weighted_chin_up', 2, 6, 10, 120),
+        s('pike_push_up', 2, 6, 15, 90),
+        s('single_leg_hip_thrust', 2, 10, 20, 60),
+        s('hanging_leg_raise', 2, 8, 15, 60)
+      ]
+    }
+  ];
+
   root.PROGRAMS = PROGRAMS;
-  if (typeof module !== 'undefined' && module.exports) module.exports = { PROGRAMS: PROGRAMS };
+  root.QUICK_TEMPLATES = QUICK;
+  if (typeof module !== 'undefined' && module.exports) module.exports = { PROGRAMS: PROGRAMS, QUICK_TEMPLATES: QUICK };
 })(typeof window !== 'undefined' ? window : globalThis);

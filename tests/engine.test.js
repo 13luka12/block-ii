@@ -137,7 +137,7 @@ t('v2 ids stable (dedupe on re-import)', E.migrateV2(v2, PROGRAMS[1]).sessions[0
 t('v2 rejects junk', E.migrateV2({ foo: 1 }, PROGRAMS[1]) === null);
 
 // library integrity
-t('72 exercises', EXERCISES.length === 72);
+t('91 exercises', EXERCISES.length === 91);
 t('all program slots exist in library', PROGRAMS.every(p => p.days.every(d => d.slots.every(s => EX[s.exId]))));
 t('all muscles valid', EXERCISES.every(e => e.pri.concat(e.sec).every(m => ['chest', 'back', 'shoulders', 'biceps', 'triceps', 'quads', 'hamstrings', 'glutes', 'calves', 'core'].indexOf(m) > -1)));
 t('built-in programs fit ~45 min', PROGRAMS.every(p => p.days.every(d => d.slots.reduce((m, s) => m + s.sets * (s.rest + 40), 0) / 60 <= 52)),

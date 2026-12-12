@@ -2,7 +2,7 @@
    Each entry: id, name, pattern, equip, kind (c = compound, i = isolation),
    pri/sec muscles, default rep range, rest (s), load increment (kg),
    flags: side = log one side, added = log ADDED load on a bodyweight lift,
-   timed = "reps" are seconds. */
+   timed = "reps" are seconds, band = load is a band level (1 = lightest), not kg. */
 (function (root) {
   'use strict';
 
@@ -24,7 +24,7 @@
     LIST.push({
       id: id, name: name, pattern: pattern, equip: equip, kind: kind,
       pri: pri, sec: sec, low: low, high: high, rest: rest, inc: inc,
-      side: flags.indexOf('side') > -1, added: flags.indexOf('added') > -1, timed: flags.indexOf('timed') > -1,
+      side: flags.indexOf('side') > -1, added: flags.indexOf('added') > -1, timed: flags.indexOf('timed') > -1, band: flags.indexOf('band') > -1,
       steps: steps, cues: cues, mistakes: mistakes, note: note || ''
     });
   }
@@ -334,6 +334,87 @@
     ['Stand side-on to a chest-height cable, handle at your chest.', 'Press straight out and resist the rotation.', 'Bring it back slowly.'],
     ['Anti-rotation work: don\'t let the cable turn you.', 'Count reps per side.'],
     ['Twisting.', 'Standing too close.']);
+
+
+  // ---------------------------------------------------------------- home: bodyweight and bands
+  // Band "load" is a level you number yourself: 1 = lightest band you own.
+  var BAND = 'Number your bands from lightest (1) upward and log the level. Stack two bands by adding their numbers.';
+  x('negative_pull_up', 'Negative Pull-Up', 'v_pull', 'bodyweight', 'c', ['back'], ['biceps'], 4, 8, 120, 2.5, 'added',
+    ['Jump or step up so your chin is over the bar.', 'Lower yourself as slowly as you can: aim for 3–5 seconds.', 'Step back up and repeat. Each rep is one slow lowering.'],
+    ['Builds toward full pull-ups when you can\'t yet do 5.', 'Stay tight and fight the whole way down.'],
+    ['Dropping the last half of the rep.', 'Kicking up so fast you lose the shoulders\' set position.']);
+  x('decline_push_up', 'Feet-Elevated Push-Up', 'h_push', 'bodyweight', 'c', ['chest', 'shoulders'], ['triceps', 'core'], 8, 20, 90, 2.5, 'added',
+    ['Feet on a chair or step, hands on the floor a bit wider than your shoulders.', 'Lower your chest to the floor with your body in one straight line.', 'Press back up.'],
+    ['Harder than a floor push-up: use it when 20 floor reps feel easy.', 'Higher feet shifts the work toward your shoulders.'],
+    ['Hips sagging.', 'Half reps.']);
+  x('deficit_push_up', 'Deficit Push-Up', 'h_push', 'bodyweight', 'c', ['chest'], ['triceps', 'shoulders'], 8, 20, 90, 2.5, 'added',
+    ['Hands on two books, blocks or push-up handles.', 'Lower until your chest drops below your hands for a deeper stretch.', 'Press back up.'],
+    ['The extra stretch at the bottom is the point. Go only as deep as your shoulders are comfortable.'],
+    ['Flaring your elbows straight out to 90°.', 'Shortening the range as you tire.']);
+  x('diamond_push_up', 'Close-Grip Push-Up', 'triceps', 'bodyweight', 'c', ['triceps'], ['chest', 'shoulders'], 8, 20, 75, 2.5, 'added',
+    ['Hands under your chest, close together.', 'Lower with elbows tucked back along your ribs.', 'Press up by straightening your arms.'],
+    ['Elbows back, not out.', 'Elevate your hands on a bench if it\'s too hard to get 8.'],
+    ['Elbows flaring.', 'Hips piking.']);
+  x('pike_push_up', 'Pike Push-Up', 'v_push', 'bodyweight', 'c', ['shoulders'], ['triceps'], 6, 15, 90, 2.5, 'added',
+    ['Hands on the floor, hips high so your body makes an upside-down V.', 'Bend your elbows and lower the top of your head toward the floor in front of your hands.', 'Press back up.'],
+    ['Put your feet on a chair to make it harder.', 'Your head goes forward of your hands, forming a triangle.'],
+    ['Turning it into a normal push-up by dropping your hips.', 'Elbows flaring straight out.']);
+  x('bw_bulgarian', 'Bodyweight Bulgarian Split Squat', 'lunge', 'bodyweight', 'c', ['quads', 'glutes'], [], 10, 20, 75, 2.5, 'side added',
+    ['Rear foot on a chair or couch, front foot far enough forward to drop straight down.', 'Lower until your back knee nearly touches the floor.', 'Drive up through your front foot.'],
+    ['Slow 3-second lowering makes bodyweight hard enough.', 'Hold a backpack or water bottles for added load.'],
+    ['Front heel lifting.', 'Pushing off the back leg.']);
+  x('single_leg_hip_thrust', 'Single-Leg Hip Thrust', 'glute', 'bodyweight', 'i', ['glutes'], ['hamstrings'], 10, 20, 60, 2.5, 'side added',
+    ['Upper back against a couch or bed, one foot flat, other leg raised.', 'Drive through your heel and lift your hips until your body is straight.', 'Pause one second, lower with control.'],
+    ['Tuck your chin and ribs down: hips finish level.', 'Squeeze your glute hard at the top.'],
+    ['Arching your lower back to fake height.', 'Hips tilting to one side.']);
+  x('slider_leg_curl', 'Slider Leg Curl', 'knee_flex', 'bodyweight', 'i', ['hamstrings'], ['glutes'], 8, 15, 75, 2.5, '',
+    ['Lie on your back, heels on a towel on a smooth floor (or socks on tiles).', 'Lift your hips, then pull your heels toward your bum.', 'Slide them back out slowly while keeping your hips up.'],
+    ['Single-leg makes it much harder.', 'The slow slide out is where most of the work is.'],
+    ['Hips dropping as your legs extend.', 'Rushing the return.']);
+  x('band_row', 'Band Row', 'h_pull', 'band', 'c', ['back'], ['biceps', 'shoulders'], 12, 20, 75, 1, 'band',
+    ['Loop the band around a post, door anchor or your feet (sitting, legs straight).', 'Pull the handles to your lower ribs, squeezing your shoulder blades together.', 'Return slowly until your arms are straight and shoulders reach forward.'],
+    ['Lead with your elbows.', BAND],
+    ['Leaning back to finish the rep.', 'Letting the band snap back.']);
+  x('band_pulldown', 'Band Lat Pulldown', 'v_pull', 'band', 'c', ['back'], ['biceps'], 12, 20, 75, 1, 'band',
+    ['Loop the band over your pull-up bar and kneel underneath.', 'Pull your elbows down to your sides.', 'Let your arms rise back up into a full stretch.'],
+    ['Good extra back volume after you run out of pull-ups.', BAND],
+    ['Shrugging up at the top.', 'Pulling with your arms only.']);
+  x('band_pull_apart', 'Band Pull-Apart', 'rear_delt', 'band', 'i', ['shoulders'], ['back'], 15, 25, 60, 1, 'band',
+    ['Hold a light band in front of you at shoulder height, arms straight.', 'Pull it apart until it touches your chest.', 'Return with control.'],
+    ['Light band, many reps.', BAND],
+    ['Bending your elbows a lot.', 'Arching your back.']);
+  x('band_face_pull', 'Band Face Pull', 'rear_delt', 'band', 'i', ['shoulders'], ['back'], 15, 25, 60, 1, 'band',
+    ['Anchor the band at head height (pull-up bar or door).', 'Pull toward your face, hands finishing beside your ears.', 'Return slowly.'],
+    ['Elbows high and wide.', BAND],
+    ['Using your lower back.', 'Elbows dropping.']);
+  x('band_overhead_press', 'Band Overhead Press', 'v_push', 'band', 'c', ['shoulders'], ['triceps'], 10, 20, 90, 1, 'band',
+    ['Stand on the band, handles at your shoulders.', 'Press straight overhead.', 'Lower to your shoulders with control.'],
+    ['Squeeze your glutes so you don\'t lean back.', BAND],
+    ['Leaning back.', 'Pressing forward instead of up.']);
+  x('band_lateral_raise', 'Band Lateral Raise', 'lateral', 'band', 'i', ['shoulders'], [], 15, 25, 60, 1, 'band',
+    ['Stand on the band, handles at your sides.', 'Raise your arms out to shoulder height, elbows slightly bent.', 'Lower slowly.'],
+    ['Lead with your elbows.', 'Band tension peaks at the top, so control that part.', BAND],
+    ['Shrugging.', 'Swinging.']);
+  x('band_chest_fly', 'Band Chest Fly', 'fly', 'band', 'i', ['chest'], ['shoulders'], 12, 20, 60, 1, 'band',
+    ['Anchor the band behind you at chest height.', 'Hug your arms forward and together, elbows soft.', 'Open slowly into the stretch.'],
+    ['Keep the elbow bend fixed.', BAND],
+    ['Turning it into a press.', 'Letting the band pull your arms back too fast.']);
+  x('band_curl', 'Band Curl', 'biceps', 'band', 'i', ['biceps'], [], 12, 20, 60, 1, 'band',
+    ['Stand on the band, palms forward.', 'Curl up without moving your elbows.', 'Lower slowly all the way.'],
+    ['Step further back on the band for more tension at the bottom.', BAND],
+    ['Swinging.', 'Elbows drifting forward.']);
+  x('band_pushdown', 'Band Triceps Pushdown', 'triceps', 'band', 'i', ['triceps'], [], 12, 20, 60, 1, 'band',
+    ['Loop the band over your pull-up bar.', 'Elbows pinned at your sides, push down until your arms are straight.', 'Return to about 90° at the elbow.'],
+    ['Only your forearms move.', BAND],
+    ['Elbows flaring.', 'Leaning over to push with your body.']);
+  x('band_overhead_ext', 'Band Overhead Triceps Extension', 'triceps', 'band', 'i', ['triceps'], [], 12, 20, 60, 1, 'band',
+    ['Anchor the band low behind you (under your foot or a door) and face away.', 'Start with hands behind your head, elbows up.', 'Extend your arms forward and up, then return into the stretch.'],
+    ['The deep stretch is the point.', BAND],
+    ['Elbows flaring wide.', 'Arching your back.']);
+  x('band_pull_through', 'Band Pull-Through', 'hinge', 'band', 'c', ['glutes', 'hamstrings'], [], 12, 20, 75, 1, 'band',
+    ['Anchor the band low behind you and hold it between your legs, facing away.', 'Hinge at the hips, letting the band pull your hands back.', 'Drive your hips forward to stand tall.'],
+    ['Hips back, not down: this is a hinge, not a squat.', BAND],
+    ['Squatting.', 'Leaning back at the top.']);
 
   var MAP = {};
   LIST.forEach(function (e) { MAP[e.id] = e; });
